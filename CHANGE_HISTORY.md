@@ -4,6 +4,7 @@
 
 - Added joint BanglaLekha image-text and BanglaTLit paired-text training objectives, with XM3600 kept for final held-out retrieval evaluation.
 - Added Romanized-Bangla character IDs, a paired-text manifest/preparation workflow, and separate per-epoch text-pair loss and validation retrieval diagnostics. Kept raw and derived corpora out of Git.
+- Added reproducible pilot caps, UTC epoch timestamps, per-epoch full-checkpoint saving, checkpoint hashes/sizes/save times, example and optimizer-step counts, and expanded GPU/VRAM telemetry in CSV/JSON logs.
 - External corpora have not been downloaded and no training run has used them yet; local data still consists of the ten-record synthetic fixture and 100-record XM3600 pilot.
 
 ## 2026-12-04 — Avoid duplicate tied checkpoints

@@ -100,6 +100,8 @@ class BanglaCLIPTrainer:
         running: Dict[str, float] = {}
         valid_steps = 0
         valid_examples = 0
+        text_pair_examples_seen = 0
+        optimizer_steps = 0
         accumulated_microbatches = 0
         accumulated_examples = 0
         use_amp, amp_dtype = get_amp_config(self.device, self.cfg.use_amp)
@@ -122,12 +124,14 @@ class BanglaCLIPTrainer:
             hn_batch = self.tokenizer.encode_batch([p[0] for p in hn_pairs], device=self.device)
             hn_mask = torch.tensor([p[1] for p in hn_pairs], device=self.device)
             text_pair_batch = None
+            current_pair_count = 0
             if text_pair_iter is not None and text_pair_loader is not None:
                 try:
                     text_pair_batch = next(text_pair_iter)
                 except StopIteration:
                     text_pair_iter = iter(text_pair_loader)
                     text_pair_batch = next(text_pair_iter)
+                current_pair_count = len(text_pair_batch[0])
 
             with amp_ctx:
                 out = self.model(
@@ -188,20 +192,32 @@ class BanglaCLIPTrainer:
             accumulated_examples += batch_size
             if accumulated_microbatches == self.cfg.grad_accum_steps:
                 self._optimizer_step(accumulated_examples)
+                optimizer_steps += 1
                 accumulated_microbatches = 0
                 accumulated_examples = 0
 
             valid_steps += 1
             valid_examples += batch_size
+            text_pair_examples_seen += current_pair_count if "loss_text_pair" in losses else 0
             for k, v in losses.items():
                 running[k] = running.get(k, 0.0) + float(v.item()) * batch_size
 
         if accumulated_microbatches:
             self._optimizer_step(accumulated_examples)
+            optimizer_steps += 1
 
         if valid_steps == 0:
             return {"loss_total": float("nan")}
-        return {k: v / valid_examples for k, v in running.items()}
+        metrics = {k: v / valid_examples for k, v in running.items()}
+        metrics.update(
+            {
+                "image_examples_seen": float(valid_examples),
+                "text_pair_examples_seen": float(text_pair_examples_seen),
+                "training_microbatches": float(valid_steps),
+                "optimizer_steps": float(optimizer_steps),
+            }
+        )
+        return metrics
 
     def _optimizer_step(self, normalization_examples: int) -> None:
         """Average accumulated gradients over valid examples before clipping and stepping."""

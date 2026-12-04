@@ -50,6 +50,14 @@ def load_manifest_split(manifest_path: Path, split: str) -> list[DatasetRecord]:
     return records
 
 
+def cap_examples(records: list, limit: int | None, seed: int) -> list:
+    """Select a reproducible random subset for short pilot runs."""
+    if limit is None or len(records) <= limit:
+        return records
+    indices = sorted(random.Random(seed).sample(range(len(records)), limit))
+    return [records[index] for index in indices]
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as file_obj:
@@ -163,6 +171,10 @@ def main() -> None:
     )
     parser.add_argument("--text-pair-weight", type=float, default=0.1)
     parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument("--max-train-records", type=int, default=None)
+    parser.add_argument("--max-val-records", type=int, default=None)
+    parser.add_argument("--max-text-pairs", type=int, default=None)
+    parser.add_argument("--max-text-pair-val", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--grad-accum", type=int, default=2)
     parser.add_argument("--lr", type=float, default=2e-4)
@@ -183,6 +195,12 @@ def main() -> None:
     parser.add_argument("--disable-ot", action="store_true", help="Disable training-time token-patch OT")
     parser.add_argument("--device", type=str, default=None, help="Optional: cuda, mps, or cpu")
     parser.add_argument("--log-csv", type=str, default=None)
+    parser.add_argument("--checkpoint-dir", type=str, default="checkpoints")
+    parser.add_argument(
+        "--save-every-epoch",
+        action="store_true",
+        help="Save a full model checkpoint after every epoch, in addition to per-epoch logs.",
+    )
     args = parser.parse_args()
 
     if args.seed < 0:
@@ -191,6 +209,10 @@ def main() -> None:
         parser.error("--epochs, --batch-size, --grad-accum, and --lr must all be positive")
     if args.text_pair_weight < 0:
         parser.error("--text-pair-weight must be non-negative")
+    for limit_name in ("max_train_records", "max_val_records", "max_text_pairs", "max_text_pair_val"):
+        limit = getattr(args, limit_name)
+        if limit is not None and limit < 1:
+            parser.error(f"--{limit_name.replace('_', '-')} must be positive when supplied")
     run_started = time.perf_counter()
     run_started_at_utc = datetime.now(timezone.utc).isoformat()
     random.seed(args.seed)
@@ -206,6 +228,9 @@ def main() -> None:
     manifest_path = Path(args.manifest)
     train_records = load_manifest_split(manifest_path, "train")
     val_records = load_manifest_split(manifest_path, "val")
+    available_records = {"train": len(train_records), "val": len(val_records)}
+    train_records = cap_examples(train_records, args.max_train_records, args.seed)
+    val_records = cap_examples(val_records, args.max_val_records, args.seed + 1)
     if not val_records:
         raise RuntimeError(f"No 'val' records found in {manifest_path}; checkpoint selection requires validation data.")
     val_image_ids = image_identity_ids(val_records)
@@ -221,6 +246,9 @@ def main() -> None:
         if args.text_pairs_manifest
         else []
     )
+    available_text_pairs = {"train": len(text_pair_records), "val": len(text_pair_val_records)}
+    text_pair_records = cap_examples(text_pair_records, args.max_text_pairs, args.seed + 2)
+    text_pair_val_records = cap_examples(text_pair_val_records, args.max_text_pair_val, args.seed + 3)
     if args.text_pairs_manifest and not text_pair_records:
         raise RuntimeError(f"No 'train' text pairs found in {args.text_pairs_manifest}")
 
@@ -241,6 +269,7 @@ def main() -> None:
             lr=args.lr,
             grad_accum_steps=args.grad_accum,
             lambda_text_pair=args.text_pair_weight,
+            checkpoint_dir=args.checkpoint_dir,
         ),
         device=device,
     )
@@ -315,6 +344,12 @@ def main() -> None:
         "manifest_path": str(manifest_path),
         "manifest_sha256": sha256_file(manifest_path),
         "dataset_records": {
+            "available_before_pilot_caps": {
+                "banglalekha_train": available_records["train"],
+                "banglalekha_val": available_records["val"],
+                "banglatlit_train_pairs": available_text_pairs["train"],
+                "banglatlit_val_pairs": available_text_pairs["val"],
+            },
             "banglalekha_train": len(train_records),
             "banglalekha_val": len(val_records),
             "banglatlit_train_pairs": len(text_pair_records),
@@ -331,6 +366,13 @@ def main() -> None:
         },
         "training": {
             "epochs": args.epochs,
+            "pilot_caps": {
+                "banglalekha_train_records": args.max_train_records,
+                "banglalekha_val_records": args.max_val_records,
+                "banglatlit_train_pairs": args.max_text_pairs,
+                "banglatlit_val_pairs": args.max_text_pair_val,
+                "selection": "reproducible random subset using the run seed and per-split offsets",
+            },
             "batch_size": args.batch_size,
             "grad_accum": args.grad_accum,
             "effective_batch_size": args.batch_size * args.grad_accum,
@@ -338,6 +380,11 @@ def main() -> None:
             "compute_ot": not args.disable_ot,
             "precision_mode": precision_mode,
             "parameter_dtype": str(next(model.parameters()).dtype),
+        },
+        "checkpoint_policy": {
+            "save_every_epoch": args.save_every_epoch,
+            "checkpoint_dir": args.checkpoint_dir,
+            "full_state_for_each_epoch": args.save_every_epoch,
         },
         "evaluation_metrics": {
             "retrieval": "bidirectional Recall@K, Precision@K, macro Recall@K, F1@K, and top-1 accuracy",
@@ -363,6 +410,7 @@ def main() -> None:
     best_recall = -1.0
     best_epoch = 0
     best_checkpoint_path: Path | None = None
+    best_checkpoint_sha256: str | None = None
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
     gpu_sampler = GpuUsageSampler(device)
@@ -391,6 +439,8 @@ def main() -> None:
         writer.writerow(
             [
                 "epoch",
+                "epoch_started_at_utc",
+                "epoch_finished_at_utc",
                 "loss_total",
                 "loss_text_pair",
                 "val_mean_recall",
@@ -405,9 +455,18 @@ def main() -> None:
                 *[f"val_{name}" for name in retrieval_metric_names],
                 "train_seconds",
                 "validation_seconds",
+                "checkpoint_save_seconds",
+                "checkpoint_path",
+                "checkpoint_sha256",
+                "checkpoint_size_bytes",
                 "epoch_seconds",
                 "elapsed_seconds",
+                "train_image_examples_seen",
+                "train_text_pair_examples_seen",
+                "train_microbatches",
+                "optimizer_steps",
                 "train_examples_per_second",
+                "text_pair_examples_per_second",
                 "gpu_utilization_mean_pct",
                 "gpu_utilization_peak_pct",
                 "memory_utilization_mean_pct",
@@ -425,6 +484,7 @@ def main() -> None:
             if device.type == "cuda":
                 torch.cuda.reset_peak_memory_stats(device)
             epoch_started = time.perf_counter()
+            epoch_started_at_utc = datetime.now(timezone.utc).isoformat()
             train_started = time.perf_counter()
             train_metrics = trainer.train_epoch(
                 train_loader,
@@ -459,22 +519,59 @@ def main() -> None:
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             validation_seconds = time.perf_counter() - validation_started
+
+            is_best = val_metrics["mean_recall"] > best_recall
+            if is_best:
+                best_recall = val_metrics["mean_recall"]
+                best_epoch = epoch
+            checkpoint_save_seconds = 0.0
+            epoch_checkpoint_path: Path | None = None
+            epoch_checkpoint_sha256: str | None = None
+            epoch_checkpoint_size_bytes: int | None = None
+            if args.save_every_epoch or is_best:
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
+                checkpoint_started = time.perf_counter()
+                epoch_checkpoint_path = trainer.save(
+                    run_name,
+                    epoch=epoch,
+                    trainable_only=not args.save_every_epoch,
+                )
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
+                checkpoint_save_seconds = time.perf_counter() - checkpoint_started
+                epoch_checkpoint_sha256 = sha256_file(epoch_checkpoint_path)
+                epoch_checkpoint_size_bytes = epoch_checkpoint_path.stat().st_size
+                if is_best:
+                    best_checkpoint_path = epoch_checkpoint_path
+                    best_checkpoint_sha256 = epoch_checkpoint_sha256
+
             epoch_seconds = time.perf_counter() - epoch_started
             elapsed_seconds = time.perf_counter() - training_started
+            epoch_finished_at_utc = datetime.now(timezone.utc).isoformat()
             cuda_memory = cuda_memory_summary(device)
             epoch_gpu = gpu_sampler.snapshot()
+            cuda_alloc_peak = cuda_memory["peak_allocated_bytes"]
+            cuda_alloc_peak_mib = (
+                round(cuda_alloc_peak / (1024**2), 0) if cuda_alloc_peak is not None else None
+            )
             print(
                 f"Epoch {epoch}/{args.epochs} | loss={train_metrics['loss_total']:.4f} | "
                 f"text_pair_loss={train_metrics.get('loss_text_pair', 0.0):.4f} | "
                 f"val_mR={val_metrics['mean_recall']:.2f} | "
                 f"pair_val_mR={text_pair_val_metrics.get('mean_recall', 0.0):.2f} | "
                 f"i2t_acc@1={val_metrics.get('i2t_accuracy_top1', 0.0):.2f} | "
-                f"train={train_seconds:.1f}s val={validation_seconds:.1f}s | "
-                f"GPU={epoch_gpu.get('gpu_utilization_mean_pct')}% "
-                f"VRAM_peak={epoch_gpu.get('memory_used_peak_mib')}MiB"
+                f"train={train_seconds:.1f}s val={validation_seconds:.1f}s "
+                f"save={checkpoint_save_seconds:.1f}s | "
+                f"GPU_mean/peak={epoch_gpu.get('gpu_utilization_mean_pct')}/"
+                f"{epoch_gpu.get('gpu_utilization_peak_pct')}% "
+                f"VRAM_device_peak={epoch_gpu.get('memory_used_peak_mib')}MiB "
+                f"CUDA_alloc_peak={cuda_alloc_peak_mib}MiB"
             )
             epoch_row: list[object] = [
                 epoch,
+                epoch_started_at_utc,
+                epoch_finished_at_utc,
                 round(train_metrics["loss_total"], 5),
                 round(train_metrics.get("loss_text_pair", 0.0), 5),
                 round(val_metrics["mean_recall"], 2),
@@ -492,9 +589,26 @@ def main() -> None:
                 [
                     round(train_seconds, 3),
                     round(validation_seconds, 3),
+                    round(checkpoint_save_seconds, 3),
+                    str(epoch_checkpoint_path) if epoch_checkpoint_path else "",
+                    epoch_checkpoint_sha256 or "",
+                    epoch_checkpoint_size_bytes if epoch_checkpoint_size_bytes is not None else "",
                     round(epoch_seconds, 3),
                     round(elapsed_seconds, 3),
-                    round(len(train_records) / max(train_seconds, 1e-12), 3),
+                    int(train_metrics.get("image_examples_seen", 0)),
+                    int(train_metrics.get("text_pair_examples_seen", 0)),
+                    int(train_metrics.get("training_microbatches", 0)),
+                    int(train_metrics.get("optimizer_steps", 0)),
+                    round(
+                        train_metrics.get("image_examples_seen", len(train_records))
+                        / max(train_seconds, 1e-12),
+                        3,
+                    ),
+                    round(
+                        train_metrics.get("text_pair_examples_seen", 0)
+                        / max(train_seconds, 1e-12),
+                        3,
+                    ),
                     telemetry_cell("gpu_utilization_mean_pct"),
                     telemetry_cell("gpu_utilization_peak_pct"),
                     telemetry_cell("memory_utilization_mean_pct"),
@@ -513,11 +627,20 @@ def main() -> None:
                 ]
             )
             writer.writerow(epoch_row)
+            f.flush()
             epoch_records.append(
                 {
                     "epoch": epoch,
+                    "started_at_utc": epoch_started_at_utc,
+                    "finished_at_utc": epoch_finished_at_utc,
                     "loss_total": round(train_metrics["loss_total"], 5),
                     "loss_text_pair": round(train_metrics.get("loss_text_pair", 0.0), 5),
+                    "examples_seen": {
+                        "image_text": int(train_metrics.get("image_examples_seen", 0)),
+                        "romanized_text_pairs": int(train_metrics.get("text_pair_examples_seen", 0)),
+                    },
+                    "training_microbatches": int(train_metrics.get("training_microbatches", 0)),
+                    "optimizer_steps": int(train_metrics.get("optimizer_steps", 0)),
                     "training_precision_mode": precision_mode,
                     "validation_precision_mode": "torch.float32",
                     "validation_metrics": {
@@ -529,20 +652,41 @@ def main() -> None:
                     "timing_seconds": {
                         "train": round(train_seconds, 3),
                         "validation": round(validation_seconds, 3),
+                        "checkpoint_save": round(checkpoint_save_seconds, 3),
                         "epoch": round(epoch_seconds, 3),
                         "elapsed": round(elapsed_seconds, 3),
                     },
-                    "throughput_examples_per_second": round(
-                        len(train_records) / max(train_seconds, 1e-12), 3
-                    ),
+                    "throughput_examples_per_second": {
+                        "image_text": round(
+                            train_metrics.get("image_examples_seen", len(train_records))
+                            / max(train_seconds, 1e-12),
+                            3,
+                        ),
+                        "romanized_text_pairs": round(
+                            train_metrics.get("text_pair_examples_seen", 0)
+                            / max(train_seconds, 1e-12),
+                            3,
+                        ),
+                    },
+                    "checkpoint": {
+                        "path": str(epoch_checkpoint_path) if epoch_checkpoint_path else None,
+                        "sha256": epoch_checkpoint_sha256,
+                        "size_bytes": epoch_checkpoint_size_bytes,
+                    },
                     "cuda_memory": cuda_memory,
                     "gpu_usage": epoch_gpu,
                 }
             )
-            if val_metrics["mean_recall"] > best_recall:
-                best_recall = val_metrics["mean_recall"]
-                best_epoch = epoch
-                best_checkpoint_path = trainer.save(run_name, epoch=epoch)
+            run_metadata["per_epoch_metrics"] = epoch_records
+            run_metadata["latest_epoch"] = epoch
+            run_metadata["best_epoch"] = best_epoch
+            run_metadata["best_validation_mean_recall"] = best_recall
+            if best_checkpoint_path is not None:
+                run_metadata["best_checkpoint"] = {
+                    "path": str(best_checkpoint_path),
+                    "sha256": best_checkpoint_sha256,
+                }
+            metadata_path.write_text(json.dumps(run_metadata, indent=2), encoding="utf-8")
 
     if device.type == "cuda":
         torch.cuda.synchronize(device)
@@ -563,7 +707,7 @@ def main() -> None:
     if best_checkpoint_path is not None:
         run_metadata["best_checkpoint"] = {
             "path": str(best_checkpoint_path),
-            "sha256": sha256_file(best_checkpoint_path),
+            "sha256": best_checkpoint_sha256 or sha256_file(best_checkpoint_path),
         }
     metadata_path.write_text(json.dumps(run_metadata, indent=2), encoding="utf-8")
     print(f"Run metadata saved -> {metadata_path}")

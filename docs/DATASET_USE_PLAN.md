@@ -37,8 +37,36 @@ Convert the source's paired text file after placing it under `data/raw/banglatli
 python scripts/prepare_banglatlit_pairs.py --input data/raw/banglatlit/pairs.csv --romanized-column romanized --bengali-column bengali
 ```
 
-After preparing the BanglaLekha train/validation manifest and the full XM3600 test manifest, train both objectives together. The text-pair loss is recorded separately each epoch; BanglaLekha validation selects checkpoints, and XM3600 is evaluated after model decisions are complete.
+After preparing the BanglaLekha train/validation manifest and the BanglaTLit pair manifest, run a small three-epoch pilot. The caps make this a short smoke benchmark while keeping a reproducible subset. It saves a full checkpoint after every epoch, along with CSV and JSON telemetry.
 
 ```powershell
-python scripts/train_stage1.py --config configs/model/nano.yaml --manifest data/manifests/banglalekha_v1_train_val.jsonl --text-pairs-manifest data/auxiliary/banglatlit/pairs.jsonl --text-pair-weight 0.1 --epochs 50 --batch-size 16 --grad-accum 2 --device cuda --log-csv logs/banglaclip_joint_50epoch.csv
+& .\.venv\Scripts\python.exe scripts\train_stage1.py `
+  --config configs\model\nano.yaml `
+  --manifest data\manifests\banglalekha_v1_train_val.jsonl `
+  --text-pairs-manifest data\auxiliary\banglatlit\pairs.jsonl `
+  --text-pair-weight 0.1 `
+  --epochs 3 `
+  --max-train-records 512 --max-val-records 128 `
+  --max-text-pairs 512 --max-text-pair-val 128 `
+  --batch-size 8 --grad-accum 1 --seed 17 --device cuda `
+  --save-every-epoch `
+  --checkpoint-dir checkpoints\joint-small-3epoch `
+  --log-csv logs\joint-small-3epoch.csv
+```
+
+Each epoch records start/end UTC, training and validation duration, checkpoint save duration/path/hash/size, examples seen, microbatches, optimizer steps, throughput, all bidirectional image-text retrieval metrics at R/P/recall/F1@1/5/10, text-pair validation retrieval diagnostics, sampled GPU utilization/power/VRAM peaks, and CUDA allocated/reserved memory peaks. Files are `logs/joint-small-3epoch.csv`, `logs/joint-small-3epoch.run.json`, and one full `.pt` checkpoint per epoch under `checkpoints/joint-small-3epoch/`.
+
+After reviewing the validation run, export the best checkpoint and evaluate the local 100-image XM3600 pilot. This produces a provisional pilot report; replace the manifest with `data/manifests/xm3600_bn_test.jsonl` for the full held-out test after downloading the complete official set.
+
+```powershell
+$run = Get-Content logs\joint-small-3epoch.run.json -Raw | ConvertFrom-Json
+$bestCheckpoint = $run.best_checkpoint.path
+& .\.venv\Scripts\python.exe scripts\export_to_hf.py `
+  --checkpoint $bestCheckpoint `
+  --output-dir artifacts\joint-small-3epoch
+& .\.venv\Scripts\python.exe scripts\evaluate_bench.py `
+  --model-dir artifacts\joint-small-3epoch `
+  --manifest data\xm3600_bn_test.jsonl --split test `
+  --batch-size 8 --device cuda `
+  --output results\xm3600_bn_pilot.json
 ```
