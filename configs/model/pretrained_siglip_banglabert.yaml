@@ -1,0 +1,26 @@
+model_name: banglaclip-siglip-banglabert
+image_size: 224
+patch_size: 16
+vision_dim: 768
+vision_layers: 12
+vision_heads: 12
+text_vocab_size: 32000
+text_dim: 768
+text_layers: 12
+text_heads: 12
+max_text_len: 96
+matryoshka_dims: [128, 256, 512, 768]
+ot_dim: 256
+sinkhorn_iters: 5
+sinkhorn_eps: 0.05
+pretrained_vision_name_or_path: "google/siglip-base-patch16-224"
+pretrained_text_name_or_path: "csebuetnlp/banglabert"
+freeze_vision_backbone: true
+freeze_text_backbone: true
+unfreeze_top_k_vision_layers: 0
+unfreeze_top_k_text_layers: 2
+use_hybrid_blocks: true
+use_multiscale_local: true
+use_layer_scale: true
+layer_scale_init_value: 0.01
+drop_path_rate: 0.05

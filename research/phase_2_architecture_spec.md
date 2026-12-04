@@ -1,0 +1,5 @@
+# Phase 2 Architecture Specification
+
+The prior draft of this specification was consolidated because it described features the code did not implement (including RoPE and root/inflection factorization) and stated unmeasured parameter and FLOP figures.
+
+Use [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for the current tensor flow and loss formulation, and [architecture_novelty_matrix.md](architecture_novelty_matrix.md) for the competing hypotheses and experiment plan. The scratch-built towers now use repeated local-global hybrid Transformer blocks: 2D convolution plus global attention over image patches, and 1D convolution plus global attention over text tokens with a grapheme/suffix-conditioned router. Pretrained Hugging Face backbones retain their Transformer stack and receive one hybrid output block. The scratch text path uses learned absolute positions; offline mode still uses whitespace-token hash IDs and suffix-ending heuristics; vision features remain same-resolution; OT remains training-only and optional. The architecture has not been benchmarked, and no novelty or superiority claim is supported yet.

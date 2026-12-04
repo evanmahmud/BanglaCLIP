@@ -1,0 +1,196 @@
+"""Reproducible training engine with differential LR, warmup, MPS/CUDA support, and checkpointing."""
+
+from __future__ import annotations
+
+import contextlib
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Optional
+
+import torch
+from torch.optim import AdamW
+from torch.optim.lr_scheduler import LambdaLR
+from torch.utils.data import DataLoader
+
+from banglaclip.losses.objectives import BanglaCLIPCompositeLoss
+from banglaclip.models.banglaclip import BanglaCLIP
+from banglaclip.tokenization.bangla_morph import BanglaMorphTokenizer, generate_morph_hard_negative
+from banglaclip.utilities.device import get_amp_config, get_best_device
+
+
+@dataclass
+class TrainConfig:
+    epochs: int = 10
+    lr: float = 2e-4
+    backbone_lr_scale: float = 0.05
+    weight_decay: float = 0.05
+    warmup_steps: int = 20
+    total_steps: int = 1000
+    grad_accum_steps: int = 1
+    max_grad_norm: float = 1.0
+    use_amp: bool = True
+    lambda_ot: float = 0.1
+    lambda_hn: float = 0.25
+    checkpoint_dir: str = "checkpoints"
+
+
+def cosine_lr_lambda(step: int, total_steps: int, warmup_steps: int) -> float:
+    if step < warmup_steps:
+        return float(step + 1) / float(max(1, warmup_steps))
+    progress = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+    return max(0.05, 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress))))
+
+
+class BanglaCLIPTrainer:
+    """Managed training loop for BanglaCLIP supporting MPS (Mac) and CUDA (RTX 4070)."""
+
+    def __init__(
+        self,
+        model: BanglaCLIP,
+        tokenizer: BanglaMorphTokenizer,
+        train_cfg: TrainConfig,
+        device: Optional[torch.device] = None,
+    ) -> None:
+        self.device = device or get_best_device()
+        self.model = model.to(self.device)
+        self.tokenizer = tokenizer
+        self.cfg = train_cfg
+        self.loss_fn = BanglaCLIPCompositeLoss(
+            dims=model.config.matryoshka_dims,
+            lambda_ot=train_cfg.lambda_ot,
+            lambda_hn=train_cfg.lambda_hn,
+        ).to(self.device)
+
+        # Differential learning rate: lower LR for pretrained HF backbones, full LR for new adapters
+        backbone_params, head_params = [], []
+        for name, param in self.model.named_parameters():
+            if not param.requires_grad:
+                continue
+            if "hf_backbone" in name:
+                backbone_params.append(param)
+            else:
+                head_params.append(param)
+
+        param_groups = [{"params": head_params, "lr": train_cfg.lr}]
+        if backbone_params:
+            param_groups.append(
+                {"params": backbone_params, "lr": train_cfg.lr * train_cfg.backbone_lr_scale}
+            )
+
+        self.optimizer = AdamW(param_groups, weight_decay=train_cfg.weight_decay, eps=1e-6)
+        self.scheduler = LambdaLR(
+            self.optimizer,
+            lr_lambda=lambda s: cosine_lr_lambda(s, train_cfg.total_steps, train_cfg.warmup_steps),
+        )
+
+    def train_epoch(self, loader: DataLoader, epoch: int, compute_ot: bool = True) -> Dict[str, float]:
+        if self.cfg.grad_accum_steps < 1:
+            raise ValueError("grad_accum_steps must be at least 1.")
+        self.model.train()
+        running: Dict[str, float] = {}
+        valid_steps = 0
+        valid_examples = 0
+        accumulated_microbatches = 0
+        accumulated_examples = 0
+        use_amp, amp_dtype = get_amp_config(self.device, self.cfg.use_amp)
+        non_blocking = self.device.type == "cuda"
+
+        amp_ctx = (
+            torch.autocast(device_type=self.device.type, dtype=amp_dtype)
+            if use_amp
+            else contextlib.nullcontext()
+        )
+        self.optimizer.zero_grad(set_to_none=True)
+        for step_idx, (images, captions) in enumerate(loader, start=1):
+            images = images.to(self.device, non_blocking=non_blocking)
+            batch = self.tokenizer.encode_batch(list(captions), device=self.device)
+
+            hn_pairs = [generate_morph_hard_negative(c) for c in captions]
+            hn_batch = self.tokenizer.encode_batch([p[0] for p in hn_pairs], device=self.device)
+            hn_mask = torch.tensor([p[1] for p in hn_pairs], device=self.device)
+
+            with amp_ctx:
+                out = self.model(
+                    pixel_values=images,
+                    input_ids=batch.input_ids,
+                    attention_mask=batch.attention_mask,
+                    char_ids=batch.char_ids,
+                    morph_ids=batch.morph_ids,
+                    compute_ot=compute_ot,
+                )
+                hn_out = self.model.encode_text(
+                    input_ids=hn_batch.input_ids,
+                    attention_mask=hn_batch.attention_mask,
+                    char_ids=hn_batch.char_ids,
+                    morph_ids=hn_batch.morph_ids,
+                )
+                losses = self.loss_fn(out, hn_text_embeds=hn_out["embeddings"], hn_valid_mask=hn_mask)
+                loss = losses["loss_total"]
+
+            if not torch.isfinite(loss):
+                max_d = max(self.model.config.matryoshka_dims)
+                zi_ok = bool(torch.isfinite(out["image_embeds"][max_d]).all().item())  # type: ignore[index]
+                zt_ok = bool(torch.isfinite(out["text_embeds"][max_d]).all().item())   # type: ignore[index]
+                print(
+                    f"[NaN Guard] epoch={epoch} step={step_idx} zi_ok={zi_ok} zt_ok={zt_ok} "
+                    f"siglip={losses['loss_siglip'].item()} ot={losses.get('loss_ot', torch.tensor(0.0)).item()} "
+                    f"hn={losses.get('loss_hn', torch.tensor(0.0)).item()}"
+                )
+                continue
+
+            batch_size = int(images.shape[0])
+            (loss * batch_size).backward()
+            accumulated_microbatches += 1
+            accumulated_examples += batch_size
+            if accumulated_microbatches == self.cfg.grad_accum_steps:
+                self._optimizer_step(accumulated_examples)
+                accumulated_microbatches = 0
+                accumulated_examples = 0
+
+            valid_steps += 1
+            valid_examples += batch_size
+            for k, v in losses.items():
+                running[k] = running.get(k, 0.0) + float(v.item()) * batch_size
+
+        if accumulated_microbatches:
+            self._optimizer_step(accumulated_examples)
+
+        if valid_steps == 0:
+            return {"loss_total": float("nan")}
+        return {k: v / valid_examples for k, v in running.items()}
+
+    def _optimizer_step(self, normalization_examples: int) -> None:
+        """Average accumulated gradients over valid examples before clipping and stepping."""
+        for parameter in self.model.parameters():
+            if parameter.grad is not None:
+                parameter.grad.div_(normalization_examples)
+        torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.max_grad_norm)
+        self.optimizer.step()
+        self.scheduler.step()
+        self.optimizer.zero_grad(set_to_none=True)
+
+    def save(self, name: str, epoch: int, trainable_only: bool = True) -> Path:
+        ckpt_path = Path(self.cfg.checkpoint_dir) / f"{name}_epoch{epoch}.pt"
+        ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+        if trainable_only:
+            trainable_names = {n for n, p in self.model.named_parameters() if p.requires_grad}
+            all_param_names = {n for n, _ in self.model.named_parameters()}
+            state_dict = {
+                k: v.detach().cpu()
+                for k, v in self.model.state_dict().items()
+                if k in trainable_names or k not in all_param_names
+            }
+        else:
+            state_dict = {k: v.detach().cpu() for k, v in self.model.state_dict().items()}
+
+        torch.save(
+            {
+                "epoch": epoch,
+                "trainable_only": trainable_only,
+                "model_state_dict": state_dict,
+                "config": self.model.config.__dict__,
+            },
+            ckpt_path,
+        )
+        return ckpt_path

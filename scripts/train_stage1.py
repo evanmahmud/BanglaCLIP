@@ -1,0 +1,365 @@
+"""Stage 1 training & validation runner for Apple Silicon MPS (Mac) and CUDA (RTX 4070)."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import platform
+import random
+import sys
+import time
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import torch
+from torch.utils.data import DataLoader
+
+from banglaclip.datasets.pipeline import (
+    BanglaImageTextDataset,
+    DatasetRecord,
+    image_identity_ids,
+)
+from banglaclip.evaluation.benchmark import compute_retrieval_recall
+from banglaclip.models.banglaclip import BanglaCLIP
+from banglaclip.tokenization.bangla_morph import BanglaMorphTokenizer
+from banglaclip.training.trainer import BanglaCLIPTrainer, TrainConfig
+from banglaclip.utilities.device import get_best_device
+from banglaclip.utilities.telemetry import (
+    GpuUsageSampler,
+    cuda_memory_summary,
+    hardware_summary,
+)
+from train import load_config
+
+
+def load_manifest_split(manifest_path: Path, split: str) -> list[DatasetRecord]:
+    records: list[DatasetRecord] = []
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            if item.get("split") == split:
+                records.append(DatasetRecord(**item))
+    return records
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as file_obj:
+        for chunk in iter(lambda: file_obj.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def seed_worker(_worker_id: int) -> None:
+    """Seed Python RNGs from DataLoader's per-worker PyTorch seed."""
+    random.seed(torch.initial_seed() % (2**32))
+
+
+def apply_ablation(cfg, name: str) -> None:
+    """Set a controlled architecture variant without editing the base YAML."""
+    if name == "baseline":
+        cfg.use_hybrid_blocks = False
+        cfg.use_multiscale_local = False
+        cfg.use_layer_scale = False
+        cfg.drop_path_rate = 0.0
+    elif name == "single_scale":
+        cfg.use_hybrid_blocks = True
+        cfg.use_multiscale_local = False
+        cfg.use_layer_scale = False
+        cfg.drop_path_rate = 0.0
+    elif name == "multiscale":
+        cfg.use_hybrid_blocks = True
+        cfg.use_multiscale_local = True
+        cfg.use_layer_scale = False
+        cfg.drop_path_rate = 0.0
+    elif name == "no_layer_scale":
+        cfg.use_hybrid_blocks = True
+        cfg.use_multiscale_local = True
+        cfg.use_layer_scale = False
+    elif name == "no_drop_path":
+        cfg.use_hybrid_blocks = True
+        cfg.use_multiscale_local = True
+        cfg.use_layer_scale = True
+        cfg.drop_path_rate = 0.0
+    elif name == "no_morphology":
+        cfg.use_morph_adapter = False
+
+
+@torch.inference_mode()
+def evaluate_retrieval(
+    model: BanglaCLIP,
+    tokenizer: BanglaMorphTokenizer,
+    loader: DataLoader,
+    device: torch.device,
+    image_ids: Sequence[str] | None = None,
+) -> dict[str, float]:
+    model.eval()
+    img_embs, txt_embs = [], []
+    max_d = max(model.config.matryoshka_dims)
+    non_blocking = device.type == "cuda"
+    for images, captions in loader:
+        images = images.to(device, non_blocking=non_blocking)
+        batch = tokenizer.encode_batch(list(captions), device=device)
+        vis_out = model.encode_image(images)
+        txt_out = model.encode_text(batch.input_ids, batch.attention_mask, batch.char_ids, batch.morph_ids)
+        img_embs.append(vis_out["embeddings"][max_d].cpu())  # type: ignore[index]
+        txt_embs.append(txt_out["embeddings"][max_d].cpu())  # type: ignore[index]
+    return compute_retrieval_recall(
+        torch.cat(img_embs, dim=0),
+        torch.cat(txt_embs, dim=0),
+        image_ids=image_ids,
+        text_ids=image_ids,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Stage 1 training runner for BanglaCLIP")
+    parser.add_argument("--config", type=str, default="configs/model/mps_dev.yaml")
+    parser.add_argument("--manifest", type=str, default="data/manifest.jsonl")
+    parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--grad-accum", type=int, default=2)
+    parser.add_argument("--lr", type=float, default=2e-4)
+    parser.add_argument("--seed", type=int, default=17)
+    parser.add_argument(
+        "--ablation",
+        choices=(
+            "full",
+            "baseline",
+            "single_scale",
+            "multiscale",
+            "no_layer_scale",
+            "no_drop_path",
+            "no_morphology",
+        ),
+        default="full",
+    )
+    parser.add_argument("--disable-ot", action="store_true", help="Disable training-time token-patch OT")
+    parser.add_argument("--device", type=str, default=None, help="Optional: cuda, mps, or cpu")
+    parser.add_argument("--log-csv", type=str, default=None)
+    args = parser.parse_args()
+
+    if args.seed < 0:
+        parser.error("--seed must be non-negative")
+    if args.epochs < 1 or args.batch_size < 1 or args.grad_accum < 1 or args.lr <= 0:
+        parser.error("--epochs, --batch-size, --grad-accum, and --lr must all be positive")
+    run_started = time.perf_counter()
+    run_started_at_utc = datetime.now(timezone.utc).isoformat()
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+
+    device = get_best_device(args.device)
+    print(f"Using device: {device}")
+
+    manifest_path = Path(args.manifest)
+    train_records = load_manifest_split(manifest_path, "train")
+    val_records = load_manifest_split(manifest_path, "val")
+    if not val_records:
+        raise RuntimeError(f"No 'val' records found in {manifest_path}; checkpoint selection requires validation data.")
+    val_image_ids = image_identity_ids(val_records)
+    if not train_records:
+        raise RuntimeError(f"No 'train' records found in {manifest_path}")
+
+    cfg = load_config(args.config)
+    apply_ablation(cfg, args.ablation)
+    tokenizer = BanglaMorphTokenizer(
+        vocab_size=cfg.text_vocab_size,
+        max_len=cfg.max_text_len,
+        pretrained_name_or_path=cfg.pretrained_text_name_or_path,
+    )
+    cfg.text_vocab_size = tokenizer.vocab_size
+    model = BanglaCLIP(cfg)
+    trainer = BanglaCLIPTrainer(
+        model=model,
+        tokenizer=tokenizer,
+        train_cfg=TrainConfig(epochs=args.epochs, lr=args.lr, grad_accum_steps=args.grad_accum),
+        device=device,
+    )
+
+    pin_mem = device.type == "cuda"
+    generator = torch.Generator()
+    generator.manual_seed(args.seed)
+    train_loader = DataLoader(
+        BanglaImageTextDataset(
+            train_records,
+            image_size=cfg.image_size,
+            pretrained_vision_name_or_path=cfg.pretrained_vision_name_or_path,
+        ),
+        batch_size=args.batch_size,
+        shuffle=True,
+        drop_last=False,
+        pin_memory=pin_mem,
+        worker_init_fn=seed_worker,
+        generator=generator,
+    )
+    val_loader = (
+        DataLoader(
+            BanglaImageTextDataset(
+                val_records,
+                image_size=cfg.image_size,
+                pretrained_vision_name_or_path=cfg.pretrained_vision_name_or_path,
+            ),
+            batch_size=args.batch_size,
+            pin_memory=pin_mem,
+        )
+        if val_records
+        else None
+    )
+
+    run_name = f"{cfg.model_name}-{args.ablation}-seed{args.seed}"
+    log_path = Path(args.log_csv) if args.log_csv else Path("logs") / f"{run_name}.csv"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    metadata_path = log_path.with_suffix(".run.json")
+    run_metadata = {
+        "status": "running",
+        "run_name": run_name,
+        "seed": args.seed,
+        "ablation": args.ablation,
+        "config_path": str(Path(args.config)),
+        "config_sha256": sha256_file(Path(args.config)),
+        "model_config": dict(cfg.__dict__),
+        "manifest_path": str(manifest_path),
+        "manifest_sha256": sha256_file(manifest_path),
+        "dataset_records": {"train": len(train_records), "val": len(val_records)},
+        "training": {
+            "epochs": args.epochs,
+            "batch_size": args.batch_size,
+            "grad_accum": args.grad_accum,
+            "effective_batch_size": args.batch_size * args.grad_accum,
+            "learning_rate": args.lr,
+            "compute_ot": not args.disable_ot,
+        },
+        "started_at_utc": run_started_at_utc,
+        "runtime": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "torch": torch.__version__,
+            "device": str(device),
+            "hardware": hardware_summary(device),
+            "torch_num_threads": torch.get_num_threads(),
+        },
+        "log_csv": str(log_path),
+        "checkpoint_name_prefix": run_name,
+    }
+    metadata_path.write_text(json.dumps(run_metadata, indent=2), encoding="utf-8")
+    best_recall = -1.0
+    best_epoch = 0
+    best_checkpoint_path: Path | None = None
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+    gpu_sampler = GpuUsageSampler(device)
+    gpu_sampler.start()
+    training_started = time.perf_counter()
+
+    with open(log_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(
+            [
+                "epoch",
+                "loss_total",
+                "val_mean_recall",
+                "val_i2t_R@1",
+                "val_t2i_R@1",
+                "train_seconds",
+                "validation_seconds",
+                "epoch_seconds",
+                "elapsed_seconds",
+                "train_examples_per_second",
+                "cuda_peak_allocated_mib",
+                "cuda_peak_reserved_mib",
+            ]
+        )
+        for epoch in range(1, args.epochs + 1):
+            epoch_started = time.perf_counter()
+            train_started = time.perf_counter()
+            train_metrics = trainer.train_epoch(train_loader, epoch=epoch, compute_ot=not args.disable_ot)
+            train_seconds = time.perf_counter() - train_started
+            validation_started = time.perf_counter()
+            val_metrics = (
+                evaluate_retrieval(
+                    trainer.model,
+                    tokenizer,
+                    val_loader,
+                    trainer.device,
+                    image_ids=val_image_ids,
+                )
+                if val_loader is not None
+                else {"mean_recall": 0.0, "i2t_R@1": 0.0, "t2i_R@1": 0.0}
+            )
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            validation_seconds = time.perf_counter() - validation_started
+            epoch_seconds = time.perf_counter() - epoch_started
+            elapsed_seconds = time.perf_counter() - training_started
+            cuda_memory = cuda_memory_summary(device)
+            print(
+                f"Epoch {epoch}/{args.epochs} | loss={train_metrics['loss_total']:.4f} | "
+                f"val_mR={val_metrics['mean_recall']:.2f} | "
+                f"train={train_seconds:.1f}s val={validation_seconds:.1f}s"
+            )
+            writer.writerow(
+                [
+                    epoch,
+                    round(train_metrics["loss_total"], 5),
+                    round(val_metrics["mean_recall"], 2),
+                    round(val_metrics["i2t_R@1"], 2),
+                    round(val_metrics["t2i_R@1"], 2),
+                    round(train_seconds, 3),
+                    round(validation_seconds, 3),
+                    round(epoch_seconds, 3),
+                    round(elapsed_seconds, 3),
+                    round(len(train_records) / max(train_seconds, 1e-12), 3),
+                    round(cuda_memory["peak_allocated_bytes"] / (1024**2), 2)
+                    if cuda_memory["peak_allocated_bytes"] is not None
+                    else "",
+                    round(cuda_memory["peak_reserved_bytes"] / (1024**2), 2)
+                    if cuda_memory["peak_reserved_bytes"] is not None
+                    else "",
+                ]
+            )
+            if val_metrics["mean_recall"] >= best_recall:
+                best_recall = val_metrics["mean_recall"]
+                best_epoch = epoch
+                best_checkpoint_path = trainer.save(run_name, epoch=epoch)
+
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    total_elapsed_seconds = time.perf_counter() - run_started
+    gpu_usage = gpu_sampler.stop()
+    run_metadata["resources"] = {
+        "total_elapsed_seconds": round(total_elapsed_seconds, 3),
+        "total_elapsed_minutes": round(total_elapsed_seconds / 60.0, 3),
+        "setup_elapsed_seconds": round(training_started - run_started, 3),
+        "training_loop_elapsed_seconds": round(time.perf_counter() - training_started, 3),
+        "cuda_memory": cuda_memory_summary(device),
+        "gpu_usage": gpu_usage,
+    }
+    run_metadata["status"] = "complete"
+    run_metadata["best_epoch"] = best_epoch
+    run_metadata["best_validation_mean_recall"] = best_recall
+    if best_checkpoint_path is not None:
+        run_metadata["best_checkpoint"] = {
+            "path": str(best_checkpoint_path),
+            "sha256": sha256_file(best_checkpoint_path),
+        }
+    metadata_path.write_text(json.dumps(run_metadata, indent=2), encoding="utf-8")
+    print(f"Run metadata saved -> {metadata_path}")
+    print(
+        "Run resources:",
+        json.dumps(run_metadata["resources"], ensure_ascii=False),
+    )
+
+
+if __name__ == "__main__":
+    main()

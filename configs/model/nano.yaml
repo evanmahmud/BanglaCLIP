@@ -1,0 +1,20 @@
+model_name: banglaclip-nano
+image_size: 224
+patch_size: 16
+vision_dim: 192
+vision_layers: 6
+vision_heads: 3
+text_vocab_size: 32000
+text_dim: 192
+text_layers: 4
+text_heads: 3
+max_text_len: 77
+matryoshka_dims: [64, 128, 192]
+ot_dim: 64
+sinkhorn_iters: 5
+sinkhorn_eps: 0.05
+use_hybrid_blocks: true
+use_multiscale_local: true
+use_layer_scale: true
+layer_scale_init_value: 0.01
+drop_path_rate: 0.05

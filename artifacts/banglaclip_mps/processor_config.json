@@ -1,0 +1,6 @@
+{
+  "image_size": 224,
+  "vocab_size": 32000,
+  "max_text_len": 77,
+  "pretrained_text_name_or_path": null
+}

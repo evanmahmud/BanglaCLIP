@@ -1,0 +1,11 @@
+[
+  {
+    "name": "synthetic_banglavision",
+    "format": "csv",
+    "annotations": "data/synthetic_bangla/captions.csv",
+    "images_dir": "data/synthetic_bangla/images",
+    "image_col": "image",
+    "caption_col": "caption",
+    "license": "Apache-2.0"
+  }
+]

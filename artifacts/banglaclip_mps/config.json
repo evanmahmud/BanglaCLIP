@@ -1,0 +1,42 @@
+{
+  "model_name": "banglaclip-mps-dev",
+  "image_size": 224,
+  "patch_size": 16,
+  "vision_dim": 384,
+  "vision_layers": 8,
+  "vision_heads": 6,
+  "text_vocab_size": 32000,
+  "num_morph_tags": 26,
+  "text_dim": 384,
+  "text_layers": 6,
+  "text_heads": 6,
+  "max_text_len": 77,
+  "matryoshka_dims": [
+    128,
+    256,
+    384
+  ],
+  "ot_dim": 128,
+  "sinkhorn_iters": 5,
+  "sinkhorn_eps": 0.05,
+  "pretrained_vision_name_or_path": null,
+  "pretrained_text_name_or_path": null,
+  "freeze_vision_backbone": false,
+  "freeze_text_backbone": false,
+  "unfreeze_top_k_vision_layers": 0,
+  "unfreeze_top_k_text_layers": 0,
+  "use_lora": false,
+  "lora_rank": 8,
+  "lora_alpha": 16.0,
+  "lora_dropout": 0.05,
+  "lora_target_modules": [
+    "q_proj",
+    "v_proj",
+    "query",
+    "value"
+  ],
+  "use_convnext_stem": true,
+  "use_morph_adapter": true,
+  "use_phrase_memory": true,
+  "num_memory_slots": 32
+}

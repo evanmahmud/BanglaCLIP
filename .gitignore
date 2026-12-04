@@ -1,0 +1,17 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+checkpoints/*.pt
+checkpoints/*.safetensors
+artifacts/**/pytorch_model.bin
+artifacts/**/*.safetensors
+data/hf_downloads/
+data/xm3600_bn_test.jsonl
+data/curated/
+results/

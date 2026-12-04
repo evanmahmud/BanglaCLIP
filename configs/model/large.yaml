@@ -1,0 +1,20 @@
+model_name: banglaclip-large
+image_size: 336
+patch_size: 14
+vision_dim: 1024
+vision_layers: 24
+vision_heads: 16
+text_vocab_size: 32000
+text_dim: 1024
+text_layers: 12
+text_heads: 16
+max_text_len: 128
+matryoshka_dims: [256, 512, 768, 1024]
+ot_dim: 256
+sinkhorn_iters: 5
+sinkhorn_eps: 0.05
+use_hybrid_blocks: true
+use_multiscale_local: true
+use_layer_scale: true
+layer_scale_init_value: 0.01
+drop_path_rate: 0.05

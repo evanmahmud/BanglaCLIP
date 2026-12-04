@@ -1,0 +1,34 @@
+[
+  {
+    "name": "banglalekha_image_captions",
+    "format": "json",
+    "annotations": "data/raw/BanglaLekhaImageCaptions/captions.json",
+    "images_dir": "data/raw/BanglaLekhaImageCaptions/images",
+    "license": "CC-BY-4.0 (verify Mendeley Data terms)"
+  },
+  {
+    "name": "bnature",
+    "format": "csv",
+    "annotations": "data/raw/BNATURE/captions.csv",
+    "images_dir": "data/raw/BNATURE/images",
+    "image_col": "image",
+    "caption_col": "caption",
+    "license": "Research / Kaggle terms"
+  },
+  {
+    "name": "ban_cap",
+    "format": "csv",
+    "annotations": "data/raw/BAN-Cap/bancap.csv",
+    "images_dir": "data/raw/BAN-Cap/images",
+    "image_col": "image",
+    "caption_col": "bangla_caption",
+    "license": "Academic / Flickr8k"
+  },
+  {
+    "name": "bornon",
+    "format": "json",
+    "annotations": "data/raw/Bornon/annotations.json",
+    "images_dir": "data/raw/Bornon/images",
+    "license": "Academic Research"
+  }
+]

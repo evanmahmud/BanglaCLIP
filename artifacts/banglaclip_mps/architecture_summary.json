@@ -1,0 +1,26 @@
+{
+  "model_name": "banglaclip-mps-dev",
+  "total_params": 42727492,
+  "trainable_params": 42727492,
+  "vision_tower": {
+    "trainable": 15548737,
+    "total": 15548737
+  },
+  "text_tower": {
+    "trainable": 24998016,
+    "total": 24998016
+  },
+  "ot_bridge": {
+    "trainable": 114817,
+    "total": 114817
+  },
+  "matryoshka_dims": [
+    128,
+    256,
+    384
+  ],
+  "use_convnext_stem": true,
+  "use_morph_adapter": true,
+  "use_phrase_memory": true,
+  "use_lora": false
+}

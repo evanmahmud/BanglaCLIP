@@ -1,0 +1,10 @@
+# Optimized for NVIDIA RTX 4070 (12GB VRAM, Ada Lovelace bfloat16 Tensor Cores)
+batch_size: 32
+grad_accum_steps: 4
+effective_batch_size: 128
+mixed_precision: bf16
+num_workers: 4
+pin_memory: true
+lr: 2.0e-4
+weight_decay: 0.05
+warmup_steps: 500
