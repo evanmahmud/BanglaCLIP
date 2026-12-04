@@ -24,6 +24,11 @@ def test_retrieval_recall_deduplicates_image_gallery_for_multiple_captions() -> 
     assert metrics["i2t_R@1"] == 100.0
     assert metrics["t2i_R@1"] == pytest.approx(200.0 / 3.0)
     assert metrics["t2i_R@2"] == 100.0
+    assert metrics["i2t_accuracy_top1"] == metrics["i2t_R@1"]
+    assert metrics["t2i_accuracy_top1"] == metrics["t2i_R@1"]
+    assert metrics["i2t_precision@1"] == 100.0
+    assert metrics["t2i_precision@1"] == pytest.approx(200.0 / 3.0)
+    assert metrics["t2i_f1@1"] == pytest.approx(200.0 / 3.0)
 
 
 def test_retrieval_recall_keeps_paired_api_and_validates_inputs() -> None:

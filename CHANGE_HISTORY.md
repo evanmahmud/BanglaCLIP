@@ -1,5 +1,14 @@
 # Change History
 
+## 2026-12-04 — Per-epoch GPU and retrieval metrics
+
+- Corrected the run workflow to use a short epoch-based Nano run rather than a timed GPU soak. Restored the fixed-step dry-run CLI and documented the stage-one command.
+- Added top-1 retrieval accuracy and bidirectional Precision@K, macro Recall@K, and F1@K while preserving the existing Recall@K and mean-recall values.
+- Added per-epoch sampled GPU utilization, device VRAM and power summaries, CUDA peak allocated/reserved memory, and training precision mode to CSV and run metadata.
+- The project's `.venv` now reports CUDA 13.2 and `NVIDIA GeForce RTX 5070`; a previous soak report was interrupted after 474 seconds and is kept separate from the requested short run.
+- Ran the requested two-epoch Nano check with batch size 4 on the 8-record synthetic train split and one validation record. Total time was **3.060 s**, training-loop time **1.851 s**, and loss changed from **2.61433** to **2.56592**. Training used bfloat16 autocast with float32 parameters; validation ran in float32. Device-wide sampled GPU utilization averaged **9.60%** (peak **17%**), device VRAM peaked at **1724 MiB**, CUDA peak allocated/reserved memory was **416/454 MiB**, and sampled power averaged **32.53 W** (peak **36.94 W**). All validation retrieval scores were 100% on the single validation image, so they are not quality evidence. See the paired CSV and `.run.json` records in `logs/`.
+- Validation after the metric changes: **33 tests passed**, Ruff passed, and build verification passed (**68/68** files compiled).
+
 ## 2026-12-04 — Private GitHub publication and timed GPU soak option
 
 - Created and pushed the initial source/docs commit to the private `evanmahmud/BanglaCLIP` repository on GitHub. Local checkpoints, downloaded data, and the held-out XM3600 test manifest were excluded by `.gitignore`.

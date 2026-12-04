@@ -21,6 +21,7 @@ class GpuUsageSampler:
         self.device = device
         self.interval_seconds = interval_seconds
         self._samples: list[dict[str, float]] = []
+        self._snapshot_index = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -93,6 +94,18 @@ class GpuUsageSampler:
         with self._lock:
             samples = list(self._samples)
 
+        return self._summarize(samples)
+
+    def snapshot(self) -> dict[str, object]:
+        """Return telemetry since the previous snapshot, suitable for epoch rows."""
+        if self._executable:
+            self._sample_once()
+        with self._lock:
+            samples = self._samples[self._snapshot_index :]
+            self._snapshot_index = len(self._samples)
+        return self._summarize(samples)
+
+    def _summarize(self, samples: list[dict[str, float]]) -> dict[str, object]:
         report: dict[str, object] = {
             "source": "nvidia-smi" if self._executable else None,
             "sample_interval_seconds": self.interval_seconds,
@@ -101,6 +114,7 @@ class GpuUsageSampler:
             "gpu_utilization_peak_pct": self._peak(samples, "gpu_utilization_pct"),
             "memory_utilization_mean_pct": self._mean(samples, "memory_utilization_pct"),
             "memory_utilization_peak_pct": self._peak(samples, "memory_utilization_pct"),
+            "memory_used_mean_mib": self._mean(samples, "memory_used_mib"),
             "memory_used_peak_mib": self._peak(samples, "memory_used_mib"),
             "power_mean_w": self._mean(samples, "power_w"),
             "power_peak_w": self._peak(samples, "power_w"),

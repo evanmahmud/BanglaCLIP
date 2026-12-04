@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import time
 from pathlib import Path
 
@@ -48,33 +47,9 @@ def save_checkpoint(
     )
 
 
-def run_dry_step(
-    config_path: str,
-    steps: int = 2,
-    lr: float = 1e-4,
-    duration_seconds: float | None = None,
-    device_name: str = "auto",
-    batch_size: int = 2,
-) -> dict[str, object]:
-    if steps < 1:
-        raise ValueError("steps must be positive.")
-    if duration_seconds is not None and duration_seconds <= 0:
-        raise ValueError("duration_seconds must be positive.")
-    if batch_size < 1:
-        raise ValueError("batch_size must be positive.")
-
+def run_dry_step(config_path: str, steps: int = 2, lr: float = 1e-4) -> dict[str, object]:
     run_started = time.perf_counter()
-    if device_name == "cuda":
-        if not torch.cuda.is_available():
-            raise RuntimeError("CUDA was requested, but this PyTorch environment cannot access CUDA.")
-        device = torch.device("cuda")
-    elif device_name == "cpu":
-        device = torch.device("cpu")
-    else:
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if duration_seconds is not None and device.type != "cuda":
-        raise RuntimeError("Timed soak runs require CUDA. Use a CUDA-enabled PyTorch build and --device cuda.")
-
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     cfg = load_config(config_path)
     model = BanglaCLIP(cfg).to(device)
     tokenizer = BanglaMorphTokenizer(
@@ -90,14 +65,13 @@ def run_dry_step(
         "একটি লাল বাস রাস্তার উপরে চলছে",
         "সবুজ মাঠে ছেলেরা ক্রিকেট খেলছে",
     ]
-    sample_texts = [sample_texts[index % len(sample_texts)] for index in range(batch_size)]
     hn_pairs = [generate_morph_hard_negative(t) for t in sample_texts]
     hn_texts = [p[0] for p in hn_pairs]
     hn_mask = torch.tensor([p[1] for p in hn_pairs], device=device)
 
     batch = tokenizer.encode_batch(sample_texts, device=device)
     hn_batch = tokenizer.encode_batch(hn_texts, device=device)
-    images = torch.randn(batch_size, 3, cfg.image_size, cfg.image_size, device=device)
+    images = torch.randn(2, 3, cfg.image_size, cfg.image_size, device=device)
 
     last_metrics: dict[str, float] = {}
     if device.type == "cuda":
@@ -106,14 +80,8 @@ def run_dry_step(
     gpu_sampler.start()
     setup_seconds = time.perf_counter() - run_started
     started = time.perf_counter()
-    deadline = started + duration_seconds if duration_seconds is not None else None
-    completed_steps = 0
-    interrupted = False
-    next_progress_at = started + 60.0
     try:
-        while (deadline is not None and time.perf_counter() < deadline) or (
-            deadline is None and completed_steps < steps
-        ):
+        for _step in range(1, steps + 1):
             optimizer.zero_grad(set_to_none=True)
             out = model(
                 pixel_values=images,
@@ -134,16 +102,6 @@ def run_dry_step(
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
             last_metrics = {k: float(v.item()) for k, v in losses.items()}
-            completed_steps += 1
-            now = time.perf_counter()
-            if deadline is not None and now >= next_progress_at:
-                print(
-                    f"GPU soak: {completed_steps} steps in {now - started:.0f}s",
-                    flush=True,
-                )
-                next_progress_at = now + 60.0
-    except KeyboardInterrupt:
-        interrupted = True
     finally:
         if device.type == "cuda":
             torch.cuda.synchronize(device)
@@ -152,13 +110,7 @@ def run_dry_step(
         gpu_usage = gpu_sampler.stop()
 
     return {
-        "status": "interrupted" if interrupted else "complete",
         "losses": last_metrics,
-        "completed_steps": completed_steps,
-        "batch_size": batch_size,
-        "examples_per_second": round(completed_steps * batch_size / max(elapsed_seconds, 1e-12), 3),
-        "steps_per_second": round(completed_steps / max(elapsed_seconds, 1e-12), 3),
-        "requested_duration_seconds": duration_seconds,
         "setup_seconds": round(setup_seconds, 3),
         "step_loop_seconds": round(elapsed_seconds, 3),
         "total_elapsed_seconds": round(time.perf_counter() - run_started, 3),
@@ -173,30 +125,10 @@ def main() -> None:
     parser.add_argument("--config", type=str, default="configs/model/small.yaml")
     parser.add_argument("--dry-run", action="store_true", help="Run a synthetic sanity training loop")
     parser.add_argument("--steps", type=int, default=2)
-    parser.add_argument("--duration-seconds", type=float, default=None, help="Run a timed synthetic GPU soak")
-    parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
-    parser.add_argument("--batch-size", type=int, default=2)
-    parser.add_argument("--output", type=str, default=None, help="Optional path for the JSON run report")
     args = parser.parse_args()
 
-    if args.steps < 1 or args.batch_size < 1:
-        parser.error("--steps and --batch-size must be positive")
-    if args.duration_seconds is not None and args.duration_seconds <= 0:
-        parser.error("--duration-seconds must be positive")
-
     if args.dry_run:
-        metrics = run_dry_step(
-            args.config,
-            steps=args.steps,
-            duration_seconds=args.duration_seconds,
-            device_name=args.device,
-            batch_size=args.batch_size,
-        )
-        if args.output:
-            output_path = Path(args.output)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
-            print(f"Run report saved -> {output_path}")
+        metrics = run_dry_step(args.config, steps=args.steps)
         print("Dry-run completed:", metrics)
 
 

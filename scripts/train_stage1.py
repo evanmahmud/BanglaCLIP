@@ -28,7 +28,7 @@ from banglaclip.evaluation.benchmark import compute_retrieval_recall
 from banglaclip.models.banglaclip import BanglaCLIP
 from banglaclip.tokenization.bangla_morph import BanglaMorphTokenizer
 from banglaclip.training.trainer import BanglaCLIPTrainer, TrainConfig
-from banglaclip.utilities.device import get_best_device
+from banglaclip.utilities.device import get_amp_config, get_best_device
 from banglaclip.utilities.telemetry import (
     GpuUsageSampler,
     cuda_memory_summary,
@@ -186,6 +186,8 @@ def main() -> None:
         train_cfg=TrainConfig(epochs=args.epochs, lr=args.lr, grad_accum_steps=args.grad_accum),
         device=device,
     )
+    amp_enabled, amp_dtype = get_amp_config(device, trainer.cfg.use_amp)
+    precision_mode = f"{amp_dtype} autocast" if amp_enabled else "float32"
 
     pin_mem = device.type == "cuda"
     generator = torch.Generator()
@@ -239,6 +241,15 @@ def main() -> None:
             "effective_batch_size": args.batch_size * args.grad_accum,
             "learning_rate": args.lr,
             "compute_ot": not args.disable_ot,
+            "precision_mode": precision_mode,
+            "parameter_dtype": str(next(model.parameters()).dtype),
+        },
+        "evaluation_metrics": {
+            "retrieval": "bidirectional Recall@K, Precision@K, macro Recall@K, F1@K, and top-1 accuracy",
+            "inference_precision_mode": "torch.float32",
+            "ks": [1, 5, 10],
+            "validation_queries": {"images": len(val_records), "texts": len(val_records)},
+            "unique_validation_images": len(set(val_image_ids)),
         },
         "started_at_utc": run_started_at_utc,
         "runtime": {
@@ -261,6 +272,23 @@ def main() -> None:
     gpu_sampler = GpuUsageSampler(device)
     gpu_sampler.start()
     training_started = time.perf_counter()
+    epoch_records: list[dict[str, object]] = []
+
+    def telemetry_cell(name: str) -> object:
+        value = epoch_gpu.get(name)
+        return "" if value is None else value
+
+    retrieval_metric_names = ["i2t_accuracy_top1", "t2i_accuracy_top1"]
+    for direction in ("i2t", "t2i"):
+        for k in (1, 5, 10):
+            retrieval_metric_names.extend(
+                [
+                    f"{direction}_R@{k}",
+                    f"{direction}_precision@{k}",
+                    f"{direction}_macro_recall@{k}",
+                    f"{direction}_f1@{k}",
+                ]
+            )
 
     with open(log_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -269,18 +297,33 @@ def main() -> None:
                 "epoch",
                 "loss_total",
                 "val_mean_recall",
-                "val_i2t_R@1",
-                "val_t2i_R@1",
+                "training_precision_mode",
+                "validation_precision_mode",
+                "val_image_queries",
+                "val_text_queries",
+                "val_unique_images",
+                *[f"val_{name}" for name in retrieval_metric_names],
                 "train_seconds",
                 "validation_seconds",
                 "epoch_seconds",
                 "elapsed_seconds",
                 "train_examples_per_second",
+                "gpu_utilization_mean_pct",
+                "gpu_utilization_peak_pct",
+                "memory_utilization_mean_pct",
+                "memory_utilization_peak_pct",
+                "device_memory_mean_mib",
+                "device_memory_peak_mib",
+                "gpu_power_mean_w",
+                "gpu_power_peak_w",
+                "gpu_telemetry_samples",
                 "cuda_peak_allocated_mib",
                 "cuda_peak_reserved_mib",
             ]
         )
         for epoch in range(1, args.epochs + 1):
+            if device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(device)
             epoch_started = time.perf_counter()
             train_started = time.perf_counter()
             train_metrics = trainer.train_epoch(train_loader, epoch=epoch, compute_ot=not args.disable_ot)
@@ -303,23 +346,42 @@ def main() -> None:
             epoch_seconds = time.perf_counter() - epoch_started
             elapsed_seconds = time.perf_counter() - training_started
             cuda_memory = cuda_memory_summary(device)
+            epoch_gpu = gpu_sampler.snapshot()
             print(
                 f"Epoch {epoch}/{args.epochs} | loss={train_metrics['loss_total']:.4f} | "
                 f"val_mR={val_metrics['mean_recall']:.2f} | "
-                f"train={train_seconds:.1f}s val={validation_seconds:.1f}s"
+                f"i2t_acc@1={val_metrics.get('i2t_accuracy_top1', 0.0):.2f} | "
+                f"train={train_seconds:.1f}s val={validation_seconds:.1f}s | "
+                f"GPU={epoch_gpu.get('gpu_utilization_mean_pct')}% "
+                f"VRAM_peak={epoch_gpu.get('memory_used_peak_mib')}MiB"
             )
-            writer.writerow(
+            epoch_row: list[object] = [
+                epoch,
+                round(train_metrics["loss_total"], 5),
+                round(val_metrics["mean_recall"], 2),
+                precision_mode,
+                "torch.float32",
+                len(val_records),
+                len(val_records),
+                len(set(val_image_ids)),
+            ]
+            epoch_row.extend(round(val_metrics[name], 2) for name in retrieval_metric_names)
+            epoch_row.extend(
                 [
-                    epoch,
-                    round(train_metrics["loss_total"], 5),
-                    round(val_metrics["mean_recall"], 2),
-                    round(val_metrics["i2t_R@1"], 2),
-                    round(val_metrics["t2i_R@1"], 2),
                     round(train_seconds, 3),
                     round(validation_seconds, 3),
                     round(epoch_seconds, 3),
                     round(elapsed_seconds, 3),
                     round(len(train_records) / max(train_seconds, 1e-12), 3),
+                    telemetry_cell("gpu_utilization_mean_pct"),
+                    telemetry_cell("gpu_utilization_peak_pct"),
+                    telemetry_cell("memory_utilization_mean_pct"),
+                    telemetry_cell("memory_utilization_peak_pct"),
+                    telemetry_cell("memory_used_mean_mib"),
+                    telemetry_cell("memory_used_peak_mib"),
+                    telemetry_cell("power_mean_w"),
+                    telemetry_cell("power_peak_w"),
+                    epoch_gpu.get("sample_count", 0),
                     round(cuda_memory["peak_allocated_bytes"] / (1024**2), 2)
                     if cuda_memory["peak_allocated_bytes"] is not None
                     else "",
@@ -327,6 +389,29 @@ def main() -> None:
                     if cuda_memory["peak_reserved_bytes"] is not None
                     else "",
                 ]
+            )
+            writer.writerow(epoch_row)
+            epoch_records.append(
+                {
+                    "epoch": epoch,
+                    "loss_total": round(train_metrics["loss_total"], 5),
+                    "training_precision_mode": precision_mode,
+                    "validation_precision_mode": "torch.float32",
+                    "validation_metrics": {
+                        name: round(val_metrics[name], 4) for name in retrieval_metric_names
+                    },
+                    "timing_seconds": {
+                        "train": round(train_seconds, 3),
+                        "validation": round(validation_seconds, 3),
+                        "epoch": round(epoch_seconds, 3),
+                        "elapsed": round(elapsed_seconds, 3),
+                    },
+                    "throughput_examples_per_second": round(
+                        len(train_records) / max(train_seconds, 1e-12), 3
+                    ),
+                    "cuda_memory": cuda_memory,
+                    "gpu_usage": epoch_gpu,
+                }
             )
             if val_metrics["mean_recall"] >= best_recall:
                 best_recall = val_metrics["mean_recall"]
@@ -346,6 +431,7 @@ def main() -> None:
         "gpu_usage": gpu_usage,
     }
     run_metadata["status"] = "complete"
+    run_metadata["per_epoch_metrics"] = epoch_records
     run_metadata["best_epoch"] = best_epoch
     run_metadata["best_validation_mean_recall"] = best_recall
     if best_checkpoint_path is not None:

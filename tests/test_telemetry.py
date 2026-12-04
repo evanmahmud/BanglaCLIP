@@ -25,8 +25,28 @@ def test_gpu_sampler_summarizes_samples() -> None:
 
     assert GpuUsageSampler._mean(samples, "gpu_utilization_pct") == 50.0
     assert GpuUsageSampler._peak(samples, "gpu_utilization_pct") == 80.0
+    assert GpuUsageSampler._mean(samples, "memory_used_mib") == 400.0
     assert GpuUsageSampler._peak(samples, "memory_used_mib") == 500.0
     assert GpuUsageSampler._peak(samples, "power_w") is None
+
+
+def test_gpu_sampler_snapshot_reports_only_new_samples() -> None:
+    sampler = GpuUsageSampler(torch.device("cpu"))
+    sampler._samples.extend(
+        [
+            {"gpu_utilization_pct": 25.0, "memory_used_mib": 400.0},
+            {"gpu_utilization_pct": 75.0, "memory_used_mib": 600.0},
+        ]
+    )
+
+    first = sampler.snapshot()
+    second = sampler.snapshot()
+
+    assert first["sample_count"] == 2
+    assert first["gpu_utilization_mean_pct"] == 50.0
+    assert first["memory_used_mean_mib"] == 500.0
+    assert second["sample_count"] == 0
+    assert second["memory_used_mean_mib"] is None
 
 
 def test_gpu_sampler_parses_nvidia_smi_values() -> None:

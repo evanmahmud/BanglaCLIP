@@ -21,17 +21,15 @@ python train.py --config configs/model/nano.yaml --dry-run --steps 1
 
 This runs synthetic tensors through forward, loss, and gradient flow. It is not a quality experiment.
 
-## Timed GPU soak run
-
-Use the timed dry run to check sustained GPU execution and estimate throughput for one fixed model profile and batch size:
+## Short GPU run with per-epoch metrics
 
 ```powershell
-python train.py --config configs/model/small.yaml --dry-run `
-  --duration-seconds 3600 --device cuda --batch-size 4 `
-  --output logs/rtx5070-soak-1h.json
+python scripts/train_stage1.py --config configs/model/nano.yaml `
+  --manifest data/manifest.jsonl --epochs 2 --batch-size 4 --grad-accum 1 `
+  --seed 17 --device cuda --log-csv logs/rtx5070-nano-2epoch.csv
 ```
 
-The timed run uses synthetic tensors, not the image pipeline or a research dataset. It records setup and loop time, steps and examples per second, CUDA peak allocated/reserved memory, and sampled GPU utilization, VRAM, and power. It prints progress once per minute and saves a partial report if interrupted with Ctrl+C. This is a GPU stability/throughput check, not a quality benchmark or a reliable estimate of full-dataset training time. CUDA must be available in the selected Python environment; `--device cuda` fails early rather than falling back to CPU.
+The runner writes one CSV row per epoch and a matching `.run.json` record. Each row includes train/validation time, throughput, CUDA peak allocated/reserved memory, sampled device GPU/VRAM/power, AMP precision mode, and bidirectional retrieval Recall@K, Precision@K, macro Recall@K, F1@K, and top-1 accuracy. With the checked-in fixture, validation has one image and one caption, so the scores only check the evaluation pipeline; they are not model-quality measurements.
 
 ## Controlled research run
 

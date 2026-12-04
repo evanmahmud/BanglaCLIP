@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Sequence
 from numbers import Integral
-from typing import Dict, Hashable, Optional, Sequence
 
 import torch
 
@@ -12,9 +12,9 @@ def compute_retrieval_recall(
     image_embeds: torch.Tensor,
     text_embeds: torch.Tensor,
     ks: Sequence[int] = (1, 5, 10),
-    image_ids: Optional[Sequence[Hashable]] = None,
-    text_ids: Optional[Sequence[Hashable]] = None,
-) -> Dict[str, float]:
+    image_ids: Sequence[Hashable] | None = None,
+    text_ids: Sequence[Hashable] | None = None,
+) -> dict[str, float]:
     """Compute bidirectional Recall@K, allowing several captions per image identity."""
     if image_embeds.ndim != 2 or text_embeds.ndim != 2:
         raise ValueError("image_embeds and text_embeds must both be rank-2 tensors.")
@@ -56,7 +56,7 @@ def compute_retrieval_recall(
     if not image_id_set or image_id_set != text_id_set:
         raise ValueError("every image identity must have matching text, and vice versa.")
 
-    unique_image_positions: Dict[Hashable, int] = {}
+    unique_image_positions: dict[Hashable, int] = {}
     representative_image_indices = []
     for index, image_id in enumerate(image_ids):
         if image_id not in unique_image_positions:
@@ -74,7 +74,7 @@ def compute_retrieval_recall(
     i2t_positive = unique_identity_indices.unsqueeze(1) == text_identity_indices.unsqueeze(0)
     sims = image_gallery @ text_embeds.t()
 
-    results: Dict[str, float] = {}
+    results: dict[str, float] = {}
     i2t_ranks = sims.argsort(dim=1, descending=True, stable=True)
     t2i_ranks = sims.t().argsort(dim=1, descending=True, stable=True)
     t2i_positive = i2t_positive.t()
@@ -83,22 +83,30 @@ def compute_retrieval_recall(
     for k in ks:
         i2t_k = min(k, text_embeds.shape[0])
         t2i_k = min(k, image_gallery.shape[0])
-        i2t_hit = (
-            i2t_positive.gather(1, i2t_ranks[:, :i2t_k])
-            .any(dim=1)
-            .float()
-            .mean()
-            .item()
-        )
-        t2i_hit = (
-            t2i_positive.gather(1, t2i_ranks[:, :t2i_k])
-            .any(dim=1)
-            .float()
-            .mean()
-            .item()
-        )
+        i2t_matches = i2t_positive.gather(1, i2t_ranks[:, :i2t_k]).float()
+        t2i_matches = t2i_positive.gather(1, t2i_ranks[:, :t2i_k]).float()
+        i2t_hit = i2t_matches.any(dim=1).float().mean().item()
+        t2i_hit = t2i_matches.any(dim=1).float().mean().item()
         results[f"i2t_R@{k}"] = i2t_hit * 100.0
         results[f"t2i_R@{k}"] = t2i_hit * 100.0
+
+        i2t_precision = i2t_matches.sum(dim=1) / i2t_k
+        t2i_precision = t2i_matches.sum(dim=1) / t2i_k
+        i2t_recall = i2t_matches.sum(dim=1) / i2t_positive.sum(dim=1).clamp_min(1)
+        t2i_recall = t2i_matches.sum(dim=1) / t2i_positive.sum(dim=1).clamp_min(1)
+        i2t_f1 = 2 * i2t_precision * i2t_recall / (i2t_precision + i2t_recall).clamp_min(1e-12)
+        t2i_f1 = 2 * t2i_precision * t2i_recall / (t2i_precision + t2i_recall).clamp_min(1e-12)
+        results[f"i2t_precision@{k}"] = i2t_precision.mean().item() * 100.0
+        results[f"t2i_precision@{k}"] = t2i_precision.mean().item() * 100.0
+        results[f"i2t_macro_recall@{k}"] = i2t_recall.mean().item() * 100.0
+        results[f"t2i_macro_recall@{k}"] = t2i_recall.mean().item() * 100.0
+        results[f"i2t_f1@{k}"] = i2t_f1.mean().item() * 100.0
+        results[f"t2i_f1@{k}"] = t2i_f1.mean().item() * 100.0
+        if k == 1:
+            # In paired retrieval, top-1 accuracy is the fraction of queries whose
+            # single highest-ranked candidate has the matching image identity.
+            results["i2t_accuracy_top1"] = i2t_hit * 100.0
+            results["t2i_accuracy_top1"] = t2i_hit * 100.0
         recalls.extend([i2t_hit * 100.0, t2i_hit * 100.0])
 
     results["mean_recall"] = sum(recalls) / len(recalls)
@@ -110,7 +118,7 @@ def compute_winoground_bn_group_score(
     sim_i0_t1: torch.Tensor,
     sim_i1_t0: torch.Tensor,
     sim_i1_t1: torch.Tensor,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     """Compute Text Score, Image Score, and Group Score on minimal-pair Bangla compositional sets."""
     text_ok = (sim_i0_t0 > sim_i0_t1) & (sim_i1_t1 > sim_i1_t0)
     image_ok = (sim_i0_t0 > sim_i1_t0) & (sim_i1_t1 > sim_i0_t1)

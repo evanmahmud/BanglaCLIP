@@ -1,0 +1,258 @@
+{
+  "status": "complete",
+  "run_name": "banglaclip-nano-full-seed17",
+  "seed": 17,
+  "ablation": "full",
+  "config_path": "configs\\model\\nano.yaml",
+  "config_sha256": "da514b5268f4d3e4bd4c4e5db4d6ddde2bc009dd5ff9483b8258061691673c93",
+  "model_config": {
+    "model_name": "banglaclip-nano",
+    "image_size": 224,
+    "patch_size": 16,
+    "vision_dim": 192,
+    "vision_layers": 6,
+    "vision_heads": 3,
+    "text_vocab_size": 32000,
+    "num_morph_tags": 26,
+    "text_dim": 192,
+    "text_layers": 4,
+    "text_heads": 3,
+    "max_text_len": 77,
+    "matryoshka_dims": [
+      64,
+      128,
+      192
+    ],
+    "ot_dim": 64,
+    "sinkhorn_iters": 5,
+    "sinkhorn_eps": 0.05,
+    "pretrained_vision_name_or_path": null,
+    "pretrained_text_name_or_path": null,
+    "freeze_vision_backbone": false,
+    "freeze_text_backbone": false,
+    "unfreeze_top_k_vision_layers": 0,
+    "unfreeze_top_k_text_layers": 0,
+    "use_lora": false,
+    "lora_rank": 8,
+    "lora_alpha": 16.0,
+    "lora_dropout": 0.05,
+    "lora_target_modules": [
+      "q_proj",
+      "v_proj",
+      "query",
+      "value"
+    ],
+    "use_convnext_stem": true,
+    "use_hybrid_blocks": true,
+    "use_multiscale_local": true,
+    "use_layer_scale": true,
+    "layer_scale_init_value": 0.01,
+    "drop_path_rate": 0.05,
+    "use_morph_adapter": true,
+    "use_phrase_memory": true,
+    "num_memory_slots": 32
+  },
+  "manifest_path": "data\\manifest.jsonl",
+  "manifest_sha256": "4123394b5fffa54b141eefeebdb2f135d963367376645908b380e952e67144f9",
+  "dataset_records": {
+    "train": 8,
+    "val": 1
+  },
+  "training": {
+    "epochs": 2,
+    "batch_size": 4,
+    "grad_accum": 1,
+    "effective_batch_size": 4,
+    "learning_rate": 0.0002,
+    "compute_ot": true,
+    "precision_mode": "torch.bfloat16 autocast",
+    "parameter_dtype": "torch.float32"
+  },
+  "evaluation_metrics": {
+    "retrieval": "bidirectional Recall@K, Precision@K, macro Recall@K, F1@K, and top-1 accuracy",
+    "inference_precision_mode": "torch.float32",
+    "ks": [
+      1,
+      5,
+      10
+    ],
+    "validation_queries": {
+      "images": 1,
+      "texts": 1
+    },
+    "unique_validation_images": 1
+  },
+  "started_at_utc": "2026-12-04T11:33:14.656716+00:00",
+  "runtime": {
+    "python": "3.12.6",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "torch": "2.15.0+cu132",
+    "device": "cuda",
+    "hardware": {
+      "device": "cuda",
+      "device_type": "cuda",
+      "device_index": 0,
+      "device_name": "NVIDIA GeForce RTX 5070",
+      "total_memory_bytes": 12820480000,
+      "compute_capability": "12.0",
+      "cuda_runtime_version": "13.2",
+      "driver_version": "610.88"
+    },
+    "torch_num_threads": 8
+  },
+  "log_csv": "logs\\rtx5070-nano-2epoch.csv",
+  "checkpoint_name_prefix": "banglaclip-nano-full-seed17",
+  "resources": {
+    "total_elapsed_seconds": 3.06,
+    "total_elapsed_minutes": 0.051,
+    "setup_elapsed_seconds": 1.247,
+    "training_loop_elapsed_seconds": 1.851,
+    "cuda_memory": {
+      "peak_allocated_bytes": 436196864,
+      "peak_reserved_bytes": 476053504,
+      "current_allocated_bytes": 183786496,
+      "current_reserved_bytes": 476053504
+    },
+    "gpu_usage": {
+      "source": "nvidia-smi",
+      "sample_interval_seconds": 1.0,
+      "sample_count": 5,
+      "gpu_utilization_mean_pct": 9.6,
+      "gpu_utilization_peak_pct": 17.0,
+      "memory_utilization_mean_pct": 2.4,
+      "memory_utilization_peak_pct": 5.0,
+      "memory_used_mean_mib": 1619.8,
+      "memory_used_peak_mib": 1724.0,
+      "power_mean_w": 32.53,
+      "power_peak_w": 36.94
+    }
+  },
+  "per_epoch_metrics": [
+    {
+      "epoch": 1,
+      "loss_total": 2.61433,
+      "training_precision_mode": "torch.bfloat16 autocast",
+      "validation_precision_mode": "torch.float32",
+      "validation_metrics": {
+        "i2t_accuracy_top1": 100.0,
+        "t2i_accuracy_top1": 100.0,
+        "i2t_R@1": 100.0,
+        "i2t_precision@1": 100.0,
+        "i2t_macro_recall@1": 100.0,
+        "i2t_f1@1": 100.0,
+        "i2t_R@5": 100.0,
+        "i2t_precision@5": 100.0,
+        "i2t_macro_recall@5": 100.0,
+        "i2t_f1@5": 100.0,
+        "i2t_R@10": 100.0,
+        "i2t_precision@10": 100.0,
+        "i2t_macro_recall@10": 100.0,
+        "i2t_f1@10": 100.0,
+        "t2i_R@1": 100.0,
+        "t2i_precision@1": 100.0,
+        "t2i_macro_recall@1": 100.0,
+        "t2i_f1@1": 100.0,
+        "t2i_R@5": 100.0,
+        "t2i_precision@5": 100.0,
+        "t2i_macro_recall@5": 100.0,
+        "t2i_f1@5": 100.0,
+        "t2i_R@10": 100.0,
+        "t2i_precision@10": 100.0,
+        "t2i_macro_recall@10": 100.0,
+        "t2i_f1@10": 100.0
+      },
+      "timing_seconds": {
+        "train": 1.213,
+        "validation": 0.093,
+        "epoch": 1.306,
+        "elapsed": 1.306
+      },
+      "throughput_examples_per_second": 6.594,
+      "cuda_memory": {
+        "peak_allocated_bytes": 436196864,
+        "peak_reserved_bytes": 476053504,
+        "current_allocated_bytes": 183786496,
+        "current_reserved_bytes": 476053504
+      },
+      "gpu_usage": {
+        "source": "nvidia-smi",
+        "sample_interval_seconds": 1.0,
+        "sample_count": 3,
+        "gpu_utilization_mean_pct": 4.67,
+        "gpu_utilization_peak_pct": 6.0,
+        "memory_utilization_mean_pct": 0.67,
+        "memory_utilization_peak_pct": 1.0,
+        "memory_used_mean_mib": 1550.33,
+        "memory_used_peak_mib": 1720.0,
+        "power_mean_w": 30.39,
+        "power_peak_w": 31.53
+      }
+    },
+    {
+      "epoch": 2,
+      "loss_total": 2.56592,
+      "training_precision_mode": "torch.bfloat16 autocast",
+      "validation_precision_mode": "torch.float32",
+      "validation_metrics": {
+        "i2t_accuracy_top1": 100.0,
+        "t2i_accuracy_top1": 100.0,
+        "i2t_R@1": 100.0,
+        "i2t_precision@1": 100.0,
+        "i2t_macro_recall@1": 100.0,
+        "i2t_f1@1": 100.0,
+        "i2t_R@5": 100.0,
+        "i2t_precision@5": 100.0,
+        "i2t_macro_recall@5": 100.0,
+        "i2t_f1@5": 100.0,
+        "i2t_R@10": 100.0,
+        "i2t_precision@10": 100.0,
+        "i2t_macro_recall@10": 100.0,
+        "i2t_f1@10": 100.0,
+        "t2i_R@1": 100.0,
+        "t2i_precision@1": 100.0,
+        "t2i_macro_recall@1": 100.0,
+        "t2i_f1@1": 100.0,
+        "t2i_R@5": 100.0,
+        "t2i_precision@5": 100.0,
+        "t2i_macro_recall@5": 100.0,
+        "t2i_f1@5": 100.0,
+        "t2i_R@10": 100.0,
+        "t2i_precision@10": 100.0,
+        "t2i_macro_recall@10": 100.0,
+        "t2i_f1@10": 100.0
+      },
+      "timing_seconds": {
+        "train": 0.287,
+        "validation": 0.023,
+        "epoch": 0.31,
+        "elapsed": 1.718
+      },
+      "throughput_examples_per_second": 27.89,
+      "cuda_memory": {
+        "peak_allocated_bytes": 436196864,
+        "peak_reserved_bytes": 476053504,
+        "current_allocated_bytes": 183786496,
+        "current_reserved_bytes": 476053504
+      },
+      "gpu_usage": {
+        "source": "nvidia-smi",
+        "sample_interval_seconds": 1.0,
+        "sample_count": 1,
+        "gpu_utilization_mean_pct": 17.0,
+        "gpu_utilization_peak_pct": 17.0,
+        "memory_utilization_mean_pct": 5.0,
+        "memory_utilization_peak_pct": 5.0,
+        "memory_used_mean_mib": 1724.0,
+        "memory_used_peak_mib": 1724.0,
+        "power_mean_w": 34.54,
+        "power_peak_w": 34.54
+      }
+    }
+  ],
+  "best_epoch": 2,
+  "best_validation_mean_recall": 100.0,
+  "best_checkpoint": {
+    "path": "checkpoints\\banglaclip-nano-full-seed17_epoch2.pt",
+    "sha256": "612771509a8dbad175e9dea3feff75f4b8d935ce22e8be2c88a3f952443c95cf"
+  }
+}
