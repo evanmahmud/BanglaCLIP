@@ -57,7 +57,13 @@ def load_json_source(
     items = data if isinstance(data, list) else data.get("annotations", [])
     for item in items:
         img_name = str(item.get("image", item.get("filename", ""))).strip()
-        caps = item.get("captions") or ([item.get("caption", "")] if item.get("caption") else [])
+        caps = item.get("captions")
+        if caps is None or caps == []:
+            caps = item.get("caption", [])
+        if isinstance(caps, str):
+            caps = [caps]
+        elif not isinstance(caps, (list, tuple)):
+            caps = []
         for cap in caps:
             if img_name and str(cap).strip():
                 records.append(

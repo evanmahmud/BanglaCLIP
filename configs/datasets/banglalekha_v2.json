@@ -1,0 +1,9 @@
+[
+  {
+    "format": "json",
+    "annotations": "data/raw/banglalekha/v2/captions.json",
+    "images_dir": "data/hf_downloads/banglalekha_v2",
+    "name": "banglalekha_image_captions_v2",
+    "license": "CC-BY-4.0"
+  }
+]
