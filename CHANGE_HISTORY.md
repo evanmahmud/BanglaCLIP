@@ -1,10 +1,10 @@
 # Change History
 
-## 2026-12-04 — Select three-source Bangla benchmark plan
+## 2026-12-04 — Add joint three-source BanglaCLIP experiment
 
-- Assigned BanglaLekhaImageCaptions v1 to training/development, XM3600 Bengali to a locked retrieval test, and BanglaTLit to an auxiliary Romanized-Bangla text track.
-- Added a machine-readable source plan and documentation that keep the text-only BanglaTLit results separate from image-text retrieval. Added `data/raw/` to ignore rules so downloaded image and corpus assets are not pushed to GitHub.
-- Current local data still consists of the ten-record synthetic fixture and a 100-record XM3600 sample; BanglaLekha v1 and BanglaTLit have not been downloaded. The 100-record XM3600 sample is a pilot, not the full benchmark.
+- Added joint BanglaLekha image-text and BanglaTLit paired-text training objectives, with XM3600 kept for final held-out retrieval evaluation.
+- Added Romanized-Bangla character IDs, a paired-text manifest/preparation workflow, and separate per-epoch text-pair loss and validation retrieval diagnostics. Kept raw and derived corpora out of Git.
+- External corpora have not been downloaded and no training run has used them yet; local data still consists of the ten-record synthetic fixture and 100-record XM3600 pilot.
 
 ## 2026-12-04 — Avoid duplicate tied checkpoints
 

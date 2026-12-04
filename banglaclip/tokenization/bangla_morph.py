@@ -73,13 +73,19 @@ def extract_suffix_id(word: str) -> int:
 
 
 def word_to_char_ids(word: str, max_chars: int = 12) -> List[int]:
-    """Map Unicode codepoints (preserving Bangla block & virama) to compact IDs."""
+    """Map Bangla graphemes and Romanized-Bangla ASCII characters to compact IDs."""
     clean = word.lstrip("#▁")
     ids: List[int] = []
     for ch in clean[:max_chars]:
         cp = ord(ch)
         if BANGLA_CHAR_START <= cp <= BANGLA_CHAR_END:
             ids.append(cp - BANGLA_CHAR_START + 2)  # 2..129
+        elif 0x41 <= cp <= 0x5A:
+            ids.append(cp - 0x41 + 130)  # A-Z: 130..155
+        elif 0x61 <= cp <= 0x7A:
+            ids.append(cp - 0x61 + 156)  # a-z: 156..181
+        elif 0x30 <= cp <= 0x39:
+            ids.append(cp - 0x30 + 182)  # 0-9: 182..191
         else:
             ids.append(1)  # non-Bangla / punctuation
     while len(ids) < max_chars:

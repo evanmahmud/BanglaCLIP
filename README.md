@@ -26,7 +26,7 @@ BanglaCLIP encodes an image and a Bangla caption independently, then compares th
 flowchart LR
     I[Image] --> V[Vision tower<br/>patches + local/global blocks]
     V --> VP[Visual pooling and projection]
-    T[Bangla caption] --> N[Normalization and tokenizer]
+    T[Bangla or Romanized-Bangla text] --> N[Normalization and tokenizer]
     N --> X[Text tower<br/>graphemes + suffix features]
     X --> TP[Phrase memory, pooling and projection]
     VP --> E[Normalized image embedding]
@@ -88,6 +88,8 @@ For repository checks:
 ```
 
 The example is a small pilot command, not a recommended research schedule. The checked-in `data/manifest.jsonl` is a ten-record synthetic fixture (eight train, one validation, one test); do not use it for quality claims. Keep benchmark data out of training and checkpoint selection.
+
+The joint Bangla and Romanized-Bangla protocol trains with BanglaLekha image-caption batches and BanglaTLit text-pair batches in one run. XM3600 stays held out for final image-text retrieval evaluation. See the [three-dataset preparation and run guide](docs/DATASET_USE_PLAN.md) for manifest instructions and a full example.
 
 The stage-one runner records configuration and manifest hashes, per-epoch timing, throughput, device details, peak CUDA allocated/reserved memory, and sampled GPU utilization, VRAM use, and power when available. Missing hardware telemetry is reported as unavailable. See [data and training constraints](docs/TRAINING.md) before using real data.
 

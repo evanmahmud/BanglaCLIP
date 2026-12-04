@@ -1,6 +1,13 @@
 {
   "plan_version": 1,
   "current_smoke_manifest": "data/manifest.jsonl",
+  "experiment_protocol": {
+    "mode": "joint_multitask",
+    "training_sources": ["banglalekha_v1", "banglatlit"],
+    "held_out_benchmark_source": "xm3600_bn",
+    "training_schedule": "Pair one BanglaTLit text batch with each BanglaLekha image-text batch in the same optimizer update.",
+    "benchmark_rule": "XM3600 is inference-only after training and checkpoint selection are finished."
+  },
   "sources": [
     {
       "id": "banglalekha_v1",
@@ -34,14 +41,16 @@
       "id": "banglatlit",
       "name": "BanglaTLit",
       "version": "paper release",
-      "role": "auxiliary_romanized_bangla_text_track",
+      "role": "auxiliary_romanized_bangla_joint_training_and_text_pair_validation",
       "modality": ["text"],
       "languages": ["Romanized Bangla", "Bengali"],
       "source_url": "https://aclanthology.org/2024.findings-emnlp.859/",
       "dataset_license_status": "Verify the dataset and upstream-source terms separately; the linked GitHub MIT license is for software and is not assumed to license data.",
       "raw_directory": "data/raw/banglatlit",
       "output": "data/auxiliary/banglatlit",
-      "use": "Keep transliteration/back-transliteration metrics separate from image-text retrieval scores; contains no images."
+      "manifest": "data/auxiliary/banglatlit/pairs.jsonl",
+      "split_policy": "Group repeated Romanized-Bangla strings into one deterministic train/validation/test split.",
+      "use": "Use train pairs for a symmetric text-to-text alignment loss in the same optimizer updates as BanglaLekha; report held-out text-pair retrieval separately from image-text retrieval. Contains no images."
     }
   ],
   "banglish_image_text_note": "BanglaTLit is text-only. A natural Banglish image-text retrieval score requires a separate, human-authored Romanized-Bangla caption set paired with held-out, rights-cleared images."

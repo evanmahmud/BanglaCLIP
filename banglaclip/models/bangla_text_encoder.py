@@ -12,9 +12,9 @@ from banglaclip.models.semantic_memory import HierarchicalPhraseMemory
 
 
 class GraphemeConvEncoder(nn.Module):
-    """Encodes Bangla Unicode codepoint sequences (including conjuncts/virama) per token."""
+    """Encodes Bangla graphemes and Romanized-Bangla ASCII characters per token."""
 
-    def __init__(self, num_chars: int = 132, char_dim: int = 64, out_dim: int = 768) -> None:
+    def __init__(self, num_chars: int = 192, char_dim: int = 64, out_dim: int = 768) -> None:
         super().__init__()
         self.char_emb = nn.Embedding(num_chars, char_dim, padding_idx=0)
         self.conv = nn.Conv1d(char_dim, out_dim, kernel_size=3, padding=1)

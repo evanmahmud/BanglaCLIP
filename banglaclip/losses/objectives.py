@@ -52,6 +52,24 @@ class MatryoshkaSigLIPLoss(nn.Module):
         return total
 
 
+class TextPairAlignmentLoss(nn.Module):
+    """Align paired Romanized-Bangla and Bengali sentence embeddings symmetrically."""
+
+    def __init__(self, temperature: float = 0.07) -> None:
+        super().__init__()
+        if temperature <= 0:
+            raise ValueError("temperature must be positive")
+        self.temperature = temperature
+
+    def forward(self, romanized: torch.Tensor, bengali: torch.Tensor) -> torch.Tensor:
+        if romanized.ndim != 2 or bengali.ndim != 2 or romanized.shape != bengali.shape:
+            raise ValueError("paired embeddings must have matching shape (batch, dimension)")
+        targets = torch.arange(romanized.shape[0], device=romanized.device)
+        logits = F.normalize(romanized.float(), dim=-1) @ F.normalize(bengali.float(), dim=-1).t()
+        logits = logits / self.temperature
+        return 0.5 * (F.cross_entropy(logits, targets) + F.cross_entropy(logits.t(), targets))
+
+
 class SinkhornOTLoss(nn.Module):
     """Complexity-weighted expected transport cost under the Sinkhorn-Knopp alignment plan."""
 

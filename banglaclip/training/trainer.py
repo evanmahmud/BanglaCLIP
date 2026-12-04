@@ -13,7 +13,7 @@ from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR
 from torch.utils.data import DataLoader
 
-from banglaclip.losses.objectives import BanglaCLIPCompositeLoss
+from banglaclip.losses.objectives import BanglaCLIPCompositeLoss, TextPairAlignmentLoss
 from banglaclip.models.banglaclip import BanglaCLIP
 from banglaclip.tokenization.bangla_morph import BanglaMorphTokenizer, generate_morph_hard_negative
 from banglaclip.utilities.device import get_amp_config, get_best_device
@@ -32,6 +32,8 @@ class TrainConfig:
     use_amp: bool = True
     lambda_ot: float = 0.1
     lambda_hn: float = 0.25
+    lambda_text_pair: float = 0.1
+    text_pair_temperature: float = 0.07
     checkpoint_dir: str = "checkpoints"
 
 
@@ -61,6 +63,7 @@ class BanglaCLIPTrainer:
             lambda_ot=train_cfg.lambda_ot,
             lambda_hn=train_cfg.lambda_hn,
         ).to(self.device)
+        self.text_pair_loss_fn = TextPairAlignmentLoss(train_cfg.text_pair_temperature).to(self.device)
 
         # Differential learning rate: lower LR for pretrained HF backbones, full LR for new adapters
         backbone_params, head_params = [], []
@@ -84,7 +87,13 @@ class BanglaCLIPTrainer:
             lr_lambda=lambda s: cosine_lr_lambda(s, train_cfg.total_steps, train_cfg.warmup_steps),
         )
 
-    def train_epoch(self, loader: DataLoader, epoch: int, compute_ot: bool = True) -> Dict[str, float]:
+    def train_epoch(
+        self,
+        loader: DataLoader,
+        epoch: int,
+        compute_ot: bool = True,
+        text_pair_loader: Optional[DataLoader] = None,
+    ) -> Dict[str, float]:
         if self.cfg.grad_accum_steps < 1:
             raise ValueError("grad_accum_steps must be at least 1.")
         self.model.train()
@@ -102,6 +111,9 @@ class BanglaCLIPTrainer:
             else contextlib.nullcontext()
         )
         self.optimizer.zero_grad(set_to_none=True)
+        if text_pair_loader is not None and len(text_pair_loader) == 0:
+            raise ValueError("text_pair_loader must contain at least one batch")
+        text_pair_iter = iter(text_pair_loader) if text_pair_loader is not None else None
         for step_idx, (images, captions) in enumerate(loader, start=1):
             images = images.to(self.device, non_blocking=non_blocking)
             batch = self.tokenizer.encode_batch(list(captions), device=self.device)
@@ -109,6 +121,13 @@ class BanglaCLIPTrainer:
             hn_pairs = [generate_morph_hard_negative(c) for c in captions]
             hn_batch = self.tokenizer.encode_batch([p[0] for p in hn_pairs], device=self.device)
             hn_mask = torch.tensor([p[1] for p in hn_pairs], device=self.device)
+            text_pair_batch = None
+            if text_pair_iter is not None and text_pair_loader is not None:
+                try:
+                    text_pair_batch = next(text_pair_iter)
+                except StopIteration:
+                    text_pair_iter = iter(text_pair_loader)
+                    text_pair_batch = next(text_pair_iter)
 
             with amp_ctx:
                 out = self.model(
@@ -127,6 +146,30 @@ class BanglaCLIPTrainer:
                 )
                 losses = self.loss_fn(out, hn_text_embeds=hn_out["embeddings"], hn_valid_mask=hn_mask)
                 loss = losses["loss_total"]
+                if text_pair_batch is not None and self.cfg.lambda_text_pair > 0.0:
+                    romanized_texts, bengali_texts = text_pair_batch
+                    romanized_batch = self.tokenizer.encode_batch(list(romanized_texts), device=self.device)
+                    bengali_batch = self.tokenizer.encode_batch(list(bengali_texts), device=self.device)
+                    romanized_out = self.model.encode_text(
+                        romanized_batch.input_ids,
+                        romanized_batch.attention_mask,
+                        romanized_batch.char_ids,
+                        romanized_batch.morph_ids,
+                    )
+                    bengali_out = self.model.encode_text(
+                        bengali_batch.input_ids,
+                        bengali_batch.attention_mask,
+                        bengali_batch.char_ids,
+                        bengali_batch.morph_ids,
+                    )
+                    max_dim = max(self.model.config.matryoshka_dims)
+                    pair_loss = self.text_pair_loss_fn(
+                        romanized_out["embeddings"][max_dim],  # type: ignore[index]
+                        bengali_out["embeddings"][max_dim],  # type: ignore[index]
+                    )
+                    loss = loss + self.cfg.lambda_text_pair * pair_loss
+                    losses["loss_text_pair"] = pair_loss.detach()
+                    losses["loss_total"] = loss
 
             if not torch.isfinite(loss):
                 max_d = max(self.model.config.matryoshka_dims)

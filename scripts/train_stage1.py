@@ -24,6 +24,7 @@ from banglaclip.datasets.pipeline import (
     DatasetRecord,
     image_identity_ids,
 )
+from banglaclip.datasets.text_pairs import RomanizedBanglaPairDataset, load_text_pair_split
 from banglaclip.evaluation.benchmark import compute_retrieval_recall
 from banglaclip.models.banglaclip import BanglaCLIP
 from banglaclip.tokenization.bangla_morph import BanglaMorphTokenizer
@@ -119,10 +120,48 @@ def evaluate_retrieval(
     )
 
 
+@torch.inference_mode()
+def evaluate_text_pair_alignment(
+    model: BanglaCLIP,
+    tokenizer: BanglaMorphTokenizer,
+    loader: DataLoader,
+    device: torch.device,
+    pair_ids: Sequence[str],
+) -> dict[str, float]:
+    """Measure held-out Romanized-Bangla/Bengali text-to-text retrieval."""
+    model.eval()
+    romanized_embeds, bengali_embeds = [], []
+    max_d = max(model.config.matryoshka_dims)
+    for romanized_texts, bengali_texts in loader:
+        romanized = tokenizer.encode_batch(list(romanized_texts), device=device)
+        bengali = tokenizer.encode_batch(list(bengali_texts), device=device)
+        romanized_out = model.encode_text(
+            romanized.input_ids, romanized.attention_mask, romanized.char_ids, romanized.morph_ids
+        )
+        bengali_out = model.encode_text(
+            bengali.input_ids, bengali.attention_mask, bengali.char_ids, bengali.morph_ids
+        )
+        romanized_embeds.append(romanized_out["embeddings"][max_d].cpu())  # type: ignore[index]
+        bengali_embeds.append(bengali_out["embeddings"][max_d].cpu())  # type: ignore[index]
+    return compute_retrieval_recall(
+        torch.cat(romanized_embeds, dim=0),
+        torch.cat(bengali_embeds, dim=0),
+        image_ids=pair_ids,
+        text_ids=pair_ids,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage 1 training runner for BanglaCLIP")
     parser.add_argument("--config", type=str, default="configs/model/mps_dev.yaml")
     parser.add_argument("--manifest", type=str, default="data/manifest.jsonl")
+    parser.add_argument(
+        "--text-pairs-manifest",
+        type=str,
+        default=None,
+        help="Optional JSONL with romanized/bengali/split fields for joint BanglaTLit alignment training.",
+    )
+    parser.add_argument("--text-pair-weight", type=float, default=0.1)
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--grad-accum", type=int, default=2)
@@ -150,6 +189,8 @@ def main() -> None:
         parser.error("--seed must be non-negative")
     if args.epochs < 1 or args.batch_size < 1 or args.grad_accum < 1 or args.lr <= 0:
         parser.error("--epochs, --batch-size, --grad-accum, and --lr must all be positive")
+    if args.text_pair_weight < 0:
+        parser.error("--text-pair-weight must be non-negative")
     run_started = time.perf_counter()
     run_started_at_utc = datetime.now(timezone.utc).isoformat()
     random.seed(args.seed)
@@ -170,6 +211,18 @@ def main() -> None:
     val_image_ids = image_identity_ids(val_records)
     if not train_records:
         raise RuntimeError(f"No 'train' records found in {manifest_path}")
+    text_pair_records = (
+        load_text_pair_split(Path(args.text_pairs_manifest), "train")
+        if args.text_pairs_manifest
+        else []
+    )
+    text_pair_val_records = (
+        load_text_pair_split(Path(args.text_pairs_manifest), "val")
+        if args.text_pairs_manifest
+        else []
+    )
+    if args.text_pairs_manifest and not text_pair_records:
+        raise RuntimeError(f"No 'train' text pairs found in {args.text_pairs_manifest}")
 
     cfg = load_config(args.config)
     apply_ablation(cfg, args.ablation)
@@ -183,7 +236,12 @@ def main() -> None:
     trainer = BanglaCLIPTrainer(
         model=model,
         tokenizer=tokenizer,
-        train_cfg=TrainConfig(epochs=args.epochs, lr=args.lr, grad_accum_steps=args.grad_accum),
+        train_cfg=TrainConfig(
+            epochs=args.epochs,
+            lr=args.lr,
+            grad_accum_steps=args.grad_accum,
+            lambda_text_pair=args.text_pair_weight,
+        ),
         device=device,
     )
     amp_enabled, amp_dtype = get_amp_config(device, trainer.cfg.use_amp)
@@ -205,6 +263,27 @@ def main() -> None:
         worker_init_fn=seed_worker,
         generator=generator,
     )
+    text_pair_loader = (
+        DataLoader(
+            RomanizedBanglaPairDataset(text_pair_records),
+            batch_size=args.batch_size,
+            shuffle=True,
+            drop_last=False,
+            pin_memory=False,
+        )
+        if text_pair_records
+        else None
+    )
+    text_pair_val_loader = (
+        DataLoader(
+            RomanizedBanglaPairDataset(text_pair_val_records),
+            batch_size=args.batch_size,
+            shuffle=False,
+            pin_memory=False,
+        )
+        if text_pair_val_records
+        else None
+    )
     val_loader = (
         DataLoader(
             BanglaImageTextDataset(
@@ -220,6 +299,8 @@ def main() -> None:
     )
 
     run_name = f"{cfg.model_name}-{args.ablation}-seed{args.seed}"
+    if text_pair_loader is not None:
+        run_name += "-banglatlit-joint"
     log_path = Path(args.log_csv) if args.log_csv else Path("logs") / f"{run_name}.csv"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     metadata_path = log_path.with_suffix(".run.json")
@@ -233,7 +314,21 @@ def main() -> None:
         "model_config": dict(cfg.__dict__),
         "manifest_path": str(manifest_path),
         "manifest_sha256": sha256_file(manifest_path),
-        "dataset_records": {"train": len(train_records), "val": len(val_records)},
+        "dataset_records": {
+            "banglalekha_train": len(train_records),
+            "banglalekha_val": len(val_records),
+            "banglatlit_train_pairs": len(text_pair_records),
+            "banglatlit_val_pairs": len(text_pair_val_records),
+        },
+        "auxiliary_text_alignment": {
+            "enabled": text_pair_loader is not None,
+            "manifest_path": args.text_pairs_manifest,
+            "manifest_sha256": sha256_file(Path(args.text_pairs_manifest))
+            if args.text_pairs_manifest
+            else None,
+            "loss_weight": args.text_pair_weight,
+            "description": "symmetric text-to-text contrastive alignment for paired Romanized-Bangla and Bengali sentences",
+        },
         "training": {
             "epochs": args.epochs,
             "batch_size": args.batch_size,
@@ -250,6 +345,7 @@ def main() -> None:
             "ks": [1, 5, 10],
             "validation_queries": {"images": len(val_records), "texts": len(val_records)},
             "unique_validation_images": len(set(val_image_ids)),
+            "romanized_pair_validation": "text-to-text retrieval; diagnostic only, not the XM3600 image-text benchmark",
         },
         "started_at_utc": run_started_at_utc,
         "runtime": {
@@ -296,7 +392,11 @@ def main() -> None:
             [
                 "epoch",
                 "loss_total",
+                "loss_text_pair",
                 "val_mean_recall",
+                "text_pair_val_mean_recall",
+                "text_pair_val_i2t_R@1",
+                "text_pair_val_t2i_R@1",
                 "training_precision_mode",
                 "validation_precision_mode",
                 "val_image_queries",
@@ -326,7 +426,12 @@ def main() -> None:
                 torch.cuda.reset_peak_memory_stats(device)
             epoch_started = time.perf_counter()
             train_started = time.perf_counter()
-            train_metrics = trainer.train_epoch(train_loader, epoch=epoch, compute_ot=not args.disable_ot)
+            train_metrics = trainer.train_epoch(
+                train_loader,
+                epoch=epoch,
+                compute_ot=not args.disable_ot,
+                text_pair_loader=text_pair_loader,
+            )
             train_seconds = time.perf_counter() - train_started
             validation_started = time.perf_counter()
             val_metrics = (
@@ -340,6 +445,17 @@ def main() -> None:
                 if val_loader is not None
                 else {"mean_recall": 0.0, "i2t_R@1": 0.0, "t2i_R@1": 0.0}
             )
+            text_pair_val_metrics = (
+                evaluate_text_pair_alignment(
+                    trainer.model,
+                    tokenizer,
+                    text_pair_val_loader,
+                    trainer.device,
+                    pair_ids=[pair.romanized.casefold() for pair in text_pair_val_records],
+                )
+                if text_pair_val_loader is not None
+                else {}
+            )
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             validation_seconds = time.perf_counter() - validation_started
@@ -349,7 +465,9 @@ def main() -> None:
             epoch_gpu = gpu_sampler.snapshot()
             print(
                 f"Epoch {epoch}/{args.epochs} | loss={train_metrics['loss_total']:.4f} | "
+                f"text_pair_loss={train_metrics.get('loss_text_pair', 0.0):.4f} | "
                 f"val_mR={val_metrics['mean_recall']:.2f} | "
+                f"pair_val_mR={text_pair_val_metrics.get('mean_recall', 0.0):.2f} | "
                 f"i2t_acc@1={val_metrics.get('i2t_accuracy_top1', 0.0):.2f} | "
                 f"train={train_seconds:.1f}s val={validation_seconds:.1f}s | "
                 f"GPU={epoch_gpu.get('gpu_utilization_mean_pct')}% "
@@ -358,7 +476,11 @@ def main() -> None:
             epoch_row: list[object] = [
                 epoch,
                 round(train_metrics["loss_total"], 5),
+                round(train_metrics.get("loss_text_pair", 0.0), 5),
                 round(val_metrics["mean_recall"], 2),
+                round(text_pair_val_metrics.get("mean_recall", 0.0), 2),
+                round(text_pair_val_metrics.get("i2t_R@1", 0.0), 2),
+                round(text_pair_val_metrics.get("t2i_R@1", 0.0), 2),
                 precision_mode,
                 "torch.float32",
                 len(val_records),
@@ -395,10 +517,14 @@ def main() -> None:
                 {
                     "epoch": epoch,
                     "loss_total": round(train_metrics["loss_total"], 5),
+                    "loss_text_pair": round(train_metrics.get("loss_text_pair", 0.0), 5),
                     "training_precision_mode": precision_mode,
                     "validation_precision_mode": "torch.float32",
                     "validation_metrics": {
                         name: round(val_metrics[name], 4) for name in retrieval_metric_names
+                    },
+                    "text_pair_validation_metrics": {
+                        name: round(value, 4) for name, value in text_pair_val_metrics.items()
                     },
                     "timing_seconds": {
                         "train": round(train_seconds, 3),
