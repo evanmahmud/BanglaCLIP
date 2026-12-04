@@ -12,6 +12,7 @@ checkpoints/*.safetensors
 artifacts/**/pytorch_model.bin
 artifacts/**/*.safetensors
 data/hf_downloads/
+data/raw/
 data/xm3600_bn_test.jsonl
 data/curated/
 results/

@@ -1,5 +1,11 @@
 # Change History
 
+## 2026-12-04 — Select three-source Bangla benchmark plan
+
+- Assigned BanglaLekhaImageCaptions v1 to training/development, XM3600 Bengali to a locked retrieval test, and BanglaTLit to an auxiliary Romanized-Bangla text track.
+- Added a machine-readable source plan and documentation that keep the text-only BanglaTLit results separate from image-text retrieval. Added `data/raw/` to ignore rules so downloaded image and corpus assets are not pushed to GitHub.
+- Current local data still consists of the ten-record synthetic fixture and a 100-record XM3600 sample; BanglaLekha v1 and BanglaTLit have not been downloaded. The 100-record XM3600 sample is a pilot, not the full benchmark.
+
 ## 2026-12-04 — Avoid duplicate tied checkpoints
 
 - Keep the existing best checkpoint when a later epoch ties its validation mean recall. This prevents repeated large checkpoint files when the tiny validation fixture produces the same score each epoch.

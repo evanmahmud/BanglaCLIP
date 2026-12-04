@@ -1,0 +1,48 @@
+{
+  "plan_version": 1,
+  "current_smoke_manifest": "data/manifest.jsonl",
+  "sources": [
+    {
+      "id": "banglalekha_v1",
+      "name": "BanglaLekhaImageCaptions",
+      "version": "1",
+      "role": "image_text_train_and_validation",
+      "modality": ["image", "text"],
+      "caption_language": "Bengali",
+      "source_url": "https://data.mendeley.com/datasets/rxxch9vw59/1",
+      "dataset_record_license": "CC BY 4.0",
+      "image_rights_status": "Audit archived image provenance and attribution before any redistribution.",
+      "raw_directory": "data/raw/banglalekha_v1",
+      "manifest": "data/manifests/banglalekha_v1_train_val.jsonl",
+      "split_policy": "Deduplicate by image identity, then group-split train/validation; remove any image overlapping XM3600 test."
+    },
+    {
+      "id": "xm3600_bn",
+      "name": "Crossmodal-3600 Bengali captions",
+      "version": "official release",
+      "role": "locked_image_text_test",
+      "modality": ["image", "text"],
+      "caption_language": "Bengali",
+      "source_url": "https://google.github.io/crossmodal-3600/",
+      "annotation_license": "CC BY 4.0",
+      "image_rights_status": "Keep and follow the official image attribution file and source terms.",
+      "raw_directory": "data/raw/xm3600",
+      "manifest": "data/manifests/xm3600_bn_test.jsonl",
+      "split_policy": "Use only for final test; never train on it or select checkpoints with it."
+    },
+    {
+      "id": "banglatlit",
+      "name": "BanglaTLit",
+      "version": "paper release",
+      "role": "auxiliary_romanized_bangla_text_track",
+      "modality": ["text"],
+      "languages": ["Romanized Bangla", "Bengali"],
+      "source_url": "https://aclanthology.org/2024.findings-emnlp.859/",
+      "dataset_license_status": "Verify the dataset and upstream-source terms separately; the linked GitHub MIT license is for software and is not assumed to license data.",
+      "raw_directory": "data/raw/banglatlit",
+      "output": "data/auxiliary/banglatlit",
+      "use": "Keep transliteration/back-transliteration metrics separate from image-text retrieval scores; contains no images."
+    }
+  ],
+  "banglish_image_text_note": "BanglaTLit is text-only. A natural Banglish image-text retrieval score requires a separate, human-authored Romanized-Bangla caption set paired with held-out, rights-cleared images."
+}
