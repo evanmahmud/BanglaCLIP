@@ -413,7 +413,7 @@ def main() -> None:
                     "gpu_usage": epoch_gpu,
                 }
             )
-            if val_metrics["mean_recall"] >= best_recall:
+            if val_metrics["mean_recall"] > best_recall:
                 best_recall = val_metrics["mean_recall"]
                 best_epoch = epoch
                 best_checkpoint_path = trainer.save(run_name, epoch=epoch)

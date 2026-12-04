@@ -1,5 +1,9 @@
 # Change History
 
+## 2026-12-04 — Avoid duplicate tied checkpoints
+
+- Keep the existing best checkpoint when a later epoch ties its validation mean recall. This prevents repeated large checkpoint files when the tiny validation fixture produces the same score each epoch.
+
 ## 2026-12-04 — Per-epoch GPU and retrieval metrics
 
 - Corrected the run workflow to use a short epoch-based Nano run rather than a timed GPU soak. Restored the fixed-step dry-run CLI and documented the stage-one command.
