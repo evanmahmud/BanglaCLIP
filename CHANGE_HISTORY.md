@@ -1,5 +1,11 @@
 # Change History
 
+## 2026-12-04 — Private GitHub publication and timed GPU soak option
+
+- Created and pushed the initial source/docs commit to the private `evanmahmud/BanglaCLIP` repository on GitHub. Local checkpoints, downloaded data, and the held-out XM3600 test manifest were excluded by `.gitignore`.
+- Added a duration-limited synthetic GPU soak mode to `train.py`, with an explicit CUDA requirement, configurable synthetic batch size, periodic progress, throughput/resource telemetry, and optional JSON output. Documented the command and its limits in the training guide.
+- Validation: Ruff passed, `compileall` passed, and a one-step CPU dry run produced its JSON report. The local `.venv` still has CPU-only PyTorch, so the one-hour CUDA command has not been run here; CUDA execution must be verified in the chosen environment before starting it.
+
 ## 2026-12-04 — Repository publishing preparation and run telemetry
 
 ### README and repository hygiene
