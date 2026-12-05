@@ -11,7 +11,7 @@ Research code for learning a shared embedding space for Bangla captions and imag
 [![License](https://img.shields.io/badge/License-Apache--2.0-4C8C4A.svg)](LICENSE)
 [![Research status](https://img.shields.io/badge/status-research%20prototype-6B7280.svg)](docs/MODEL_CARD.md)
 
-[Architecture](docs/ARCHITECTURE.md) · [Training](docs/TRAINING.md) · [Experiments](docs/EXPERIMENTS_AND_RELEASE.md)
+[Architecture](docs/ARCHITECTURE.md) · [Training](docs/TRAINING.md) · [Benchmarking](docs/BENCHMARKING.md) · [Experiments](docs/EXPERIMENTS_AND_RELEASE.md)
 
 </div>
 
