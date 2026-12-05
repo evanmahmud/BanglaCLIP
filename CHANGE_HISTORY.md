@@ -9,6 +9,7 @@
 - Removed the unused SigLIP/BanglaBERT model configurations and changed the full-pipeline default to the multilingual CLIP configuration. No BanglaBERT text encoder is used in this path.
 - Documented upstream custom-code loading and the foundation model's non-commercial license. This configuration has not yet been run or benchmarked; no performance claim is made.
 - Added `requests` to the Jina optional dependencies after the first pretrained startup revealed that Transformers' downloaded Jina model code imports it.
+- Constrained the Jina optional extra to Transformers 4.x after the installed Transformers 5.26.0 removed the `clip_loss` symbol imported by Jina's remote model code; added an early compatibility check and updated the benchmark install command.
 
 ## 2026-12-04 — Add joint three-source BanglaCLIP experiment
 

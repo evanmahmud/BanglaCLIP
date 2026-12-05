@@ -98,7 +98,7 @@ For a strong multilingual baseline on the RTX 5070, use the Jina CLIP v2 configu
 Install the extra runtime libraries and run the manifest-based trainer:
 
 ```powershell
-& .\.venv\Scripts\python.exe -m pip install -e ".[jina-clip]"
+& .\.venv\Scripts\python.exe -m pip install --upgrade -e ".[jina-clip]"
 
 & .\.venv\Scripts\python.exe scripts\train_stage1.py `
   --config configs\model\pretrained_jina_clip_v2.yaml `

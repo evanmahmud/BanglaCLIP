@@ -41,8 +41,8 @@ foreach ($Path in $RequiredFiles) {
   if (-not (Test-Path $Path)) { throw "Required file is missing: $Path" }
 }
 
-# Keep the existing CUDA-enabled PyTorch install. The Jina remote model code also needs requests.
-& $Python -m pip install -e ".[jina-clip]"
+# Keep a compatible CUDA-enabled PyTorch install. Jina's remote code needs requests and Transformers 4.x.
+& $Python -m pip install --upgrade -e ".[jina-clip]"
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
 
 nvidia-smi
@@ -94,7 +94,7 @@ $RunClock.Stop()
 nvidia-smi
 ```
 
-The checkpoints for this frozen-foundation configuration contain the trainable adapters and temperature weights plus the foundation model reference; they do not copy the full foundation into each epoch checkpoint. Exporting the selected checkpoint downloads/reconstructs the foundation if it is not already cached.
+The Transformers 4.x constraint is needed because Jina's remote modeling code imports `clip_loss` from the Transformers CLIP module, an API no longer exported by Transformers 5.x. The checkpoints for this frozen-foundation configuration contain the trainable adapters and temperature weights plus the foundation model reference; they do not copy the full foundation into each epoch checkpoint. Exporting the selected checkpoint downloads/reconstructs the foundation if it is not already cached.
 
 ## What the run reports
 

@@ -123,8 +123,15 @@ class BanglaCLIP(nn.Module):
 
         self.pretrained_clip: Optional[nn.Module] = None
         if config.pretrained_clip_name_or_path:
+            import transformers
             from transformers import AutoConfig, AutoModel
 
+            transformers_major = int(transformers.__version__.split(".", maxsplit=1)[0])
+            if transformers_major >= 5:
+                raise RuntimeError(
+                    "Jina CLIP v2's remote model code currently requires Transformers >=4.51,<5. "
+                    'Install the compatible dependencies with: python -m pip install --upgrade -e ".[jina-clip]"'
+                )
             remote_code = config.pretrained_trust_remote_code
             hf_config = AutoConfig.from_pretrained(
                 config.pretrained_clip_name_or_path,
