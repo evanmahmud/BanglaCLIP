@@ -8,6 +8,7 @@
 - Kept per-epoch saving while storing adapter-only checkpoints that reference the frozen foundation by model ID, avoiding repeated multi-gigabyte copies.
 - Removed the unused SigLIP/BanglaBERT model configurations and changed the full-pipeline default to the multilingual CLIP configuration. No BanglaBERT text encoder is used in this path.
 - Documented upstream custom-code loading and the foundation model's non-commercial license. This configuration has not yet been run or benchmarked; no performance claim is made.
+- Added `requests` to the Jina optional dependencies after the first pretrained startup revealed that Transformers' downloaded Jina model code imports it.
 
 ## 2026-12-04 — Add joint three-source BanglaCLIP experiment
 

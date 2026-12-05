@@ -41,7 +41,7 @@ foreach ($Path in $RequiredFiles) {
   if (-not (Test-Path $Path)) { throw "Required file is missing: $Path" }
 }
 
-# Keep the existing CUDA-enabled PyTorch install. Install the model's extra libraries.
+# Keep the existing CUDA-enabled PyTorch install. The Jina remote model code also needs requests.
 & $Python -m pip install -e ".[jina-clip]"
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
 
