@@ -1,5 +1,13 @@
 # Change History
 
+## 2026-12-05 — Add metric suites from multimodal embedding benchmarks
+
+- Added reusable fixed-rank and percentage-rank retrieval metrics (nDCG, recall, and query hit rate), STS Spearman correlation, and paired image-text cosine alignment.
+- Extended manifest-based image-caption evaluation to report Recall@5%/10%, nDCG@5%/10%, and cross-modal alignment in both retrieval directions alongside existing Recall@1/5/10.
+- Added a local JSONL benchmark runner for text-text and text-image retrieval plus STS, with per-run model/data hashes, timing, and GPU telemetry.
+- Documented the Jina Embeddings v4 table task families, metric differences, local data formats, commands, and missing official benchmark data requirements. No external benchmark datasets were downloaded and no official leaderboard claims were added.
+- Validation: changed Python files compiled successfully, Ruff passed, and `git diff --check` passed. No dataset benchmark or training run was started.
+
 ## 2026-12-05 — Add multilingual pretrained CLIP foundation path
 
 - Added optional Jina CLIP v2 initialization with frozen 512-pixel multilingual image/text towers and zero-initialized BanglaCLIP residual adapters; Matryoshka output sizes follow the foundation model's trained dimensions.

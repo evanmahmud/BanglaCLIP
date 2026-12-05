@@ -19,6 +19,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from banglaclip import BanglaCLIPModel
 from banglaclip.datasets.pipeline import BanglaImageTextDataset, image_identity_ids
 from banglaclip.evaluation.benchmark import compute_retrieval_recall
+from banglaclip.evaluation.metric_suites import compute_paired_image_text_metric_suites
 from banglaclip.utilities.telemetry import (
     GpuUsageSampler,
     cuda_memory_summary,
@@ -177,6 +178,15 @@ def evaluate_manifest_test(
         )
         for dim in dims
     }
+    percentage_metrics = {
+        str(dim): compute_paired_image_text_metric_suites(
+            torch.cat(image_chunks[dim], dim=0),
+            torch.cat(text_chunks[dim], dim=0),
+            image_ids=image_ids,
+            text_ids=image_ids,
+        )
+        for dim in dims
+    }
     metric_compute_ms = (time.perf_counter() - metric_start) * 1000.0
 
     report: dict[str, object] = {
@@ -187,6 +197,7 @@ def evaluate_manifest_test(
         "num_workers": num_workers,
         "caption_prefix": caption_prefix,
         "matryoshka_retrieval": retrieval,
+        "percentage_retrieval_and_alignment": percentage_metrics,
         "timing": {
             "image_encoder_ms": round(image_encode_ms, 2),
             "text_preprocessing_ms": round(text_preprocessing_ms, 2),

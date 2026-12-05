@@ -109,3 +109,84 @@ Files use the timestamped run name, for example `logs/jina-clip-pilot-<timestamp
 After reviewing the pilot logs and confirming that the run completes, rerun with a new timestamp and remove the four `--max-*` caps to use all available BanglaLekha and BanglaTLit training/validation rows. Increase `--epochs` only after measuring the pilot duration and checking GPU memory. Keep the seed, data manifests, model revision, batch settings, and evaluation protocol recorded for every comparison. A research claim should use repeated seeds and confidence intervals; the three-epoch pilot alone is not enough.
 
 The zero-shot classification command is separate and requires a labeled Bangla image-classification manifest and class-name mapping. Retrieval datasets do not supply those class labels. Linear-probe and few-shot classification also require a labeled classification split; see [OpenAI CLIP evaluation methods](EXPERIMENTS_AND_RELEASE.md#openai-clip-evaluation-methods-for-banglaclip).
+
+## Metrics from the Jina Embeddings v4 benchmark tables
+
+The supplied tables compare embedding models on different tasks. A score is meaningful only with its task, split, metric, and cutoff: for example, 80 on Recall@5% is not the same measurement as 80 on nDCG@10 or Spearman correlation. The paper's summary table averages results within benchmark suites; it does not put all tasks on one shared scale.
+
+| Track in the tables | What is being tested | Metric used in the paper | BanglaCLIP input mode |
+| --- | --- | --- | --- |
+| CLIPB (Flickr30K, MSCOCO Captions, Crossmodal3600, XTD10) | Match a text query to its paired image across a gallery | Recall@5% of the gallery | Text query → image gallery |
+| JVDR / Jina VDR and ViDoRe | Find the page or visual document that answers a text query | nDCG@5 in the paper's aggregate | Text query → page-image gallery; OCR/text extraction baselines require separate inputs |
+| MTEB / MMTEB retrieval, MTEB-en, MTEB-CoIR, LongEmbed | Text search, multilingual search, code search, or long-document search | nDCG@10 in the paper's aggregate | Text query → text/code/document gallery |
+| STS (English and multilingual) | Rank sentence pairs according to human similarity judgments | Spearman correlation, shown as a percentage | Text pair → cosine similarity |
+| Cross-modal alignment (Table A10) | Average cosine similarity of matched image and text embeddings | Mean paired cosine similarity (not accuracy) | Matched image–text pairs |
+
+The appendices also break results down by dataset, language, and domain (for example Wikimedia Commons, GitHub README, Tweet Stock, and Airbnb retrieval). These are retrieval tasks that use the same nDCG/Recall family, but they need their own official data and query relevance judgments. A leaderboard value from a screenshot is a result for the named model and benchmark; it is not a BanglaCLIP result. Table A10's cross-modal alignment numbers use 1,000 random examples from Flickr30K, MSCOCO, and CIFAR-100; our paired-manifest report averages all matched pairs supplied to it, so reproduce A10 only with the same 1,000-example sampling protocol and datasets.
+
+### What is implemented
+
+- `scripts/evaluate_bench.py` still evaluates the project's paired image–caption manifest and reports the established Recall@1/5/10 metrics. It now also reports bidirectional hit rate/recall/nDCG at 5% and 10% of the candidate gallery plus mean, median, and standard deviation of paired image–text cosine similarity.
+- `scripts/evaluate_external_benchmark.py` evaluates prepared local retrieval manifests with nDCG/recall/hit rate at fixed ranks 5 and 10 **and** at 5% and 10% of the gallery. It supports text-query/text-gallery tracks such as MTEB, MMTEB, CoIR, LongEmbed, and README retrieval, and text-query/image-gallery tracks such as CLIPB, JVDR, ViDoRe, and visual Wikimedia retrieval.
+- The same script evaluates STS pair files and reports Spearman rho and rho × 100, matching the table's percentage display.
+- The evaluators write JSON reports with model and manifest hashes, runtime details, wall time, sampled GPU/VRAM/power telemetry, and CUDA peak allocated/reserved memory where available.
+
+These are metric and input-format implementations; official benchmark data is not bundled or downloaded by these commands. Prepare each suite's official split and relevance judgments according to its license and original protocol, then normalize it to the JSONL formats below. The runner exposes fixed-rank and percentage-rank variants because published tasks use different cutoffs; use the precise one in each benchmark's protocol. We have not claimed official MTEB, COIR, LongEmbed, JVDR, or ViDoRe results until their exact datasets, splits, and protocol settings are supplied and run. LongEmbed scores also depend on the model's configured maximum text length; short CLIP text context may limit that track.
+
+### Local retrieval manifest format
+
+All three files are JSON Lines (`.jsonl`). IDs must be unique in their respective query/corpus file, and each query needs at least one positive qrel. Include `split` on rows if a file contains multiple splits. Relative image paths are resolved from the corpus JSONL's directory.
+
+`queries.jsonl`:
+
+```json
+{"id":"q1","text":"একটি লাল ফুলের ছবি","split":"test"}
+```
+
+`corpus.jsonl` for text retrieval (use `text` for full documents or code):
+
+```json
+{"id":"d1","text":"লাল ফুলের বর্ণনা","split":"test"}
+```
+
+`corpus.jsonl` for image or visual-document retrieval:
+
+```json
+{"id":"d1","image":"images/page-001.png","split":"test"}
+```
+
+`qrels.jsonl` uses graded or binary relevance (`0` means not relevant):
+
+```json
+{"query_id":"q1","document_id":"d1","relevance":1,"split":"test"}
+```
+
+For MTEB/MMTEB/CoIR/LongEmbed-style text retrieval:
+
+```powershell
+& $Python scripts\evaluate_external_benchmark.py `
+  --task retrieval --benchmark-name "MTEB task name" `
+  --model-dir $ModelDir --queries data\benchmark\queries.jsonl `
+  --corpus data\benchmark\corpus.jsonl --qrels data\benchmark\qrels.jsonl `
+  --corpus-modality text --split test --batch-size 16 --device cuda `
+  --output results\mteb-task.json
+```
+
+For CLIPB, JVDR, or ViDoRe-style text-to-image retrieval, use the same command with `--corpus-modality image` and a corpus file whose rows contain local `image` paths. The report includes both fixed-rank and percentage-rank metrics. To match a published metric, use the exact dataset split, query direction, and cutoff specified by that benchmark.
+
+### STS input and command
+
+`sts-pairs.jsonl` contains the two sentences and their gold similarity score (any consistent numeric scale is accepted):
+
+```json
+{"text_a":"আমি বই পড়ি","text_b":"আমি একটি বই পড়ছি","score":4.5,"split":"test"}
+```
+
+```powershell
+& $Python scripts\evaluate_external_benchmark.py `
+  --task sts --benchmark-name "STS task name" --model-dir $ModelDir `
+  --pairs data\benchmark\sts-pairs.jsonl --split test --batch-size 32 `
+  --device cuda --output results\sts-task.json
+```
+
+Re-run the existing full Bengali XM3600 command above to add Recall@5%/10%, nDCG, and paired cosine alignment to the report. In the paper, Jina CLIP v2 scores 63.78 Recall@5% on Bengali Crossmodal3600; the existing BanglaCLIP pilot's Recall@1/5/10 numbers are different cutoffs and cannot be compared to 63.78. The newly reported `text_to_image.hit_rate@5pct` is the closest direct comparison when each query has one relevant image.
