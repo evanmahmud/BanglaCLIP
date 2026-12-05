@@ -12,6 +12,8 @@ For a scratch smoke test, `BanglaMorphTokenizer` uses deterministic hashed word 
 
 When `pretrained_text_name_or_path` is set, use the matching tokenizer from that same model. Stage 1 already passes this setting; the generic `train.py` and VQA entry point do too. The image processor and model revision, tokenizer revision, and license must be recorded with each run. Pretrained encoders may be used as initialization or baselines; they do not by themselves establish an independently trained BanglaCLIP model.
 
+For the full aligned multilingual foundation, use `configs/model/pretrained_jina_clip_v2.yaml` and install `.[jina-clip]`. This profile freezes the bfloat16 foundation and tunes small BanglaCLIP residual adapters with symmetric multi-positive CLIP loss. Per-epoch checkpoints contain adapter and temperature weights plus the foundation model ID, instead of repeating the large frozen backbone. It enables custom Transformers code and the upstream model is non-commercially licensed; see the README before use. This new path has not yet been benchmarked.
+
 ## Small smoke run
 
 ```bash
@@ -30,6 +32,8 @@ python scripts/train_stage1.py --config configs/model/nano.yaml `
 ```
 
 The runner writes one CSV row per epoch and a matching `.run.json` record. Each row includes train/validation time, throughput, CUDA peak allocated/reserved memory, sampled device GPU/VRAM/power, AMP precision mode, and bidirectional retrieval Recall@K, Precision@K, macro Recall@K, F1@K, and top-1 accuracy. With the checked-in fixture, validation has one image and one caption, so the scores only check the evaluation pipeline; they are not model-quality measurements.
+
+The same runner logs `loss_clip` for the pretrained aligned-CLIP objective and `loss_siglip` for the scratch/custom-tower objective. Retrieval and classification evaluation methods, including the Bangla prompt-ensemble evaluator, are described in [Experiments and release](EXPERIMENTS_AND_RELEASE.md#openai-clip-evaluation-methods-for-banglaclip).
 
 ## Controlled research run
 

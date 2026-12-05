@@ -25,6 +25,12 @@ flowchart LR
 
 The retrieval path encodes images and text independently. The core model’s `forward` method skips optimal transport by default; the trainer opts in during training.
 
+## Aligned multilingual CLIP foundation
+
+The `pretrained_clip_name_or_path` path loads a complete, already aligned multilingual CLIP model. The provided profile uses Jina CLIP v2 with its matching tokenizer and 512-pixel image processor. The 0.9B-parameter foundation is loaded in bfloat16 and frozen; BanglaCLIP adds separate zero-initialized residual adapters to the 1024-dimensional image and text vectors. At initialization, those adapters preserve the foundation embeddings. Fine-tuning updates the adapters and CLIP temperature, not the large towers.
+
+This path uses symmetric multi-positive CLIP softmax loss across the configured Matryoshka dimensions. Records sharing one image identity are all treated as positive matches. The scratch/custom-tower path continues to use the Matryoshka SigLIP objective, morphology features, and optional token-patch optimal transport. The foundation path currently has global embeddings only, so token-patch OT is skipped. Jina CLIP v2 requires `trust_remote_code`; inspect upstream code and terms before loading it. Its weight license is CC BY-NC 4.0, while this repository's source remains Apache-2.0.
+
 ## Routed local-global Transformer block
 
 The scratch-built image and text towers replace each standard Transformer encoder layer with `BanglaLocalGlobalBlock`. Each block computes two local depthwise branches: a narrow 3-position/3-by-3 neighborhood and a dilation-2 branch with a wider effective receptive field. A compact per-token or per-patch scale router mixes the branches before a shared pointwise projection. The existing channel-wise local/global router then combines that local result with global multi-head self-attention. A SwiGLU-style feed-forward residual follows. The image branch operates on the 2D patch grid; text uses 1D token order.

@@ -113,7 +113,8 @@ def evaluate_retrieval(
     img_embs, txt_embs = [], []
     max_d = max(model.config.matryoshka_dims)
     non_blocking = device.type == "cuda"
-    for images, captions in loader:
+    for batch_data in loader:
+        images, captions = batch_data[:2]
         images = images.to(device, non_blocking=non_blocking)
         batch = tokenizer.encode_batch(list(captions), device=device)
         vis_out = model.encode_image(images)
@@ -258,6 +259,7 @@ def main() -> None:
         vocab_size=cfg.text_vocab_size,
         max_len=cfg.max_text_len,
         pretrained_name_or_path=cfg.pretrained_text_name_or_path,
+        trust_remote_code=cfg.pretrained_trust_remote_code,
     )
     cfg.text_vocab_size = tokenizer.vocab_size
     model = BanglaCLIP(cfg)
@@ -283,7 +285,11 @@ def main() -> None:
         BanglaImageTextDataset(
             train_records,
             image_size=cfg.image_size,
-            pretrained_vision_name_or_path=cfg.pretrained_vision_name_or_path,
+            pretrained_vision_name_or_path=(
+                cfg.pretrained_vision_name_or_path or cfg.pretrained_clip_name_or_path
+            ),
+            trust_remote_code=cfg.pretrained_trust_remote_code,
+            return_image_ids=True,
         ),
         batch_size=args.batch_size,
         shuffle=True,
@@ -318,7 +324,11 @@ def main() -> None:
             BanglaImageTextDataset(
                 val_records,
                 image_size=cfg.image_size,
-                pretrained_vision_name_or_path=cfg.pretrained_vision_name_or_path,
+                pretrained_vision_name_or_path=(
+                    cfg.pretrained_vision_name_or_path or cfg.pretrained_clip_name_or_path
+                ),
+                trust_remote_code=cfg.pretrained_trust_remote_code,
+                return_image_ids=True,
             ),
             batch_size=args.batch_size,
             pin_memory=pin_mem,
@@ -377,6 +387,11 @@ def main() -> None:
             "grad_accum": args.grad_accum,
             "effective_batch_size": args.batch_size * args.grad_accum,
             "learning_rate": args.lr,
+            "contrastive_objective": (
+                "symmetric_multi_positive_clip"
+                if cfg.pretrained_clip_name_or_path
+                else "matryoshka_siglip"
+            ),
             "compute_ot": not args.disable_ot,
             "precision_mode": precision_mode,
             "parameter_dtype": str(next(model.parameters()).dtype),
@@ -384,7 +399,9 @@ def main() -> None:
         "checkpoint_policy": {
             "save_every_epoch": args.save_every_epoch,
             "checkpoint_dir": args.checkpoint_dir,
-            "full_state_for_each_epoch": args.save_every_epoch,
+            "full_state_for_each_epoch": args.save_every_epoch and not bool(cfg.pretrained_clip_name_or_path),
+            "frozen_foundation_reference": cfg.pretrained_clip_name_or_path,
+            "foundation_checkpoint_saves_adapters_only": bool(cfg.pretrained_clip_name_or_path),
         },
         "evaluation_metrics": {
             "retrieval": "bidirectional Recall@K, Precision@K, macro Recall@K, F1@K, and top-1 accuracy",
@@ -442,6 +459,8 @@ def main() -> None:
                 "epoch_started_at_utc",
                 "epoch_finished_at_utc",
                 "loss_total",
+                "loss_clip",
+                "loss_siglip",
                 "loss_text_pair",
                 "val_mean_recall",
                 "text_pair_val_mean_recall",
@@ -573,6 +592,8 @@ def main() -> None:
                 epoch_started_at_utc,
                 epoch_finished_at_utc,
                 round(train_metrics["loss_total"], 5),
+                round(train_metrics.get("loss_clip", 0.0), 5),
+                round(train_metrics.get("loss_siglip", 0.0), 5),
                 round(train_metrics.get("loss_text_pair", 0.0), 5),
                 round(val_metrics["mean_recall"], 2),
                 round(text_pair_val_metrics.get("mean_recall", 0.0), 2),

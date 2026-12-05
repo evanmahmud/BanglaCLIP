@@ -15,7 +15,7 @@ def _run(cmd: list[str], cwd: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run full BanglaCLIP build, train, eval, and export pipeline")
-    parser.add_argument("--config", type=str, default="configs/model/pretrained_siglip_banglabert_lora.yaml")
+    parser.add_argument("--config", type=str, default="configs/model/pretrained_jina_clip_v2.yaml")
     parser.add_argument("--manifest", type=str, default="data/manifest.jsonl")
     parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=4)

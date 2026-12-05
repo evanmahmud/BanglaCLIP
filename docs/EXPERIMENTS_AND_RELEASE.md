@@ -65,6 +65,35 @@ These are ablations of this implementation, not substitutes for external baselin
 
 ## 4. Export and run the retrieval benchmark
 
+### OpenAI CLIP evaluation methods for BanglaCLIP
+
+OpenAI did not evaluate CLIP with one score. The paper tested zero-shot transfer across more than 30 datasets, frozen-feature linear probes, few-shot classification, image–text retrieval on Flickr30K and MS COCO, and robustness across distribution-shifted and specialized vision tasks such as OCR, action recognition, and geo-localization. The official repository includes runnable examples for zero-shot classification and linear probing. [CLIP paper](https://arxiv.org/abs/2103.00020), [official OpenAI CLIP repository](https://github.com/openai/CLIP).
+
+The methods work as follows:
+
+- **Zero-shot classification:** Turn each candidate class name into one or more natural-language prompts. Encode prompts and images, L2-normalize both, score cosine similarity with the model's temperature, and choose the highest-scoring class. OpenAI found prompt wording and template ensembles matter; their ImageNet evaluation ensembled 80 prompts. BanglaCLIP now includes a cached Bangla prompt ensemble and reports Top-1 accuracy, Top-5 accuracy, and Macro-F1.
+- **Linear probe:** Freeze the image encoder, extract train and test image vectors, fit a logistic-regression classifier on train vectors, select regularization using validation data, and report held-out classification accuracy. This measures how linearly useful the image representation is without changing the encoder. The OpenAI README demonstrates this workflow and explicitly recommends selecting regularization on a validation split.
+- **Few-shot transfer:** Repeat the frozen-feature classification experiment using a fixed small number of labeled examples per class, such as 1, 2, 4, 8, and 16. Use multiple seeds and report the mean and spread; do not tune on the test split.
+- **Image–text retrieval:** Encode a gallery of images and captions, rank by normalized cross-modal similarity, and report Recall@1/5/10 in both image-to-text and text-to-image directions. The CLIP paper reports Flickr30K and MS COCO retrieval and prefixes captions with “a photo of”; BanglaCLIP's evaluator keeps raw captions as the primary result and supports a separately reported fixed Bangla caption prefix.
+- **Robustness and transfer:** Evaluate on distinct task/domain splits (for example, OCR-heavy, fine-grained, or culturally specific images) and on relevant distribution shifts. Keep these separate from the main retrieval score and publish each test set's construction and rights.
+
+For this project, retrieval is the primary task: use the full Bengali XM3600 split only for final evaluation, with repeated image-caption identities marked as multiple positives. `scripts/evaluate_zero_shot.py` is a secondary classification check for a labeled image manifest. The BanglaCLIP SDK also supports single-image zero-shot predictions. The generic linear-probe and few-shot protocols are documented for future labeled Bangla classification sets; this repository does not yet ship a CLI for them or a labeled classification benchmark. Do not imply that current retrieval metrics include those experiments.
+
+Zero-shot classification inputs use JSONL rows such as `{"image_path":"images/1.jpg","label":"cat","split":"test"}` plus a JSON map such as `{"cat":"বিড়াল"}`. Run it after exporting a trained checkpoint:
+
+```bash
+python scripts/evaluate_zero_shot.py \
+  --model-dir artifacts/<model-version> \
+  --manifest data/curated/labeled_images.jsonl \
+  --labels data/curated/class_names_bn.json \
+  --split test --batch-size 16 --device cuda \
+  --output results/<model-version>-zero-shot.json
+```
+
+Use Bangla class names and templates, select any prompt wording using validation data, and freeze it before running the test split. The evaluator caches the class-prompt embeddings, writes model/data hashes and prompt templates, and records wall time, throughput, GPU utilization, and peak GPU memory.
+
+For retrieval, the evaluator defaults to the original caption text. To run a prompt-prefix variant separately, pass a fixed Bangla phrase with a trailing space, for example `--caption-prefix "ছবিতে দেখা যাচ্ছে: "`. Select the primary prompt policy on validation data and keep the XM3600 test result locked.
+
 Export the selected checkpoint. For a frozen pretrained backbone, the export process reconstructs the configured base model and combines it with the trainable checkpoint state; make sure the pinned base weights are available and record their exact revision.
 
 ```bash

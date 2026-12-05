@@ -1,4 +1,4 @@
-"""BanglaMorphTextTower: 5-level hierarchical Bangla text encoder with optional BanglaBERT init."""
+"""BanglaMorphTextTower: hierarchical Bangla text encoder with optional pretrained initialization."""
 
 from __future__ import annotations
 

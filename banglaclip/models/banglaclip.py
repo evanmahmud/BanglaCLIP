@@ -7,12 +7,31 @@ from typing import Dict, List, Optional
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from banglaclip.models.bangla_text_encoder import BanglaMorphTextTower
 from banglaclip.models.image_encoder import BanglaVisionTower
 from banglaclip.models.lora import inject_lora_adapters
 from banglaclip.models.projection import MatryoshkaSwiGLUAdapter
 from banglaclip.models.semantic_alignment import SinkhornOTBridge
+
+
+class ResidualEmbeddingAdapter(nn.Module):
+    """Small zero-initialized adapter that preserves a pretrained CLIP space at startup."""
+
+    def __init__(self, dim: int, bottleneck_dim: int, matryoshka_dims: List[int]) -> None:
+        super().__init__()
+        self.matryoshka_dims = tuple(sorted(matryoshka_dims))
+        if not self.matryoshka_dims or self.matryoshka_dims[-1] > dim:
+            raise ValueError("Matryoshka dimensions must fit inside the pretrained embedding size.")
+        self.down = nn.Linear(dim, bottleneck_dim, bias=False)
+        self.up = nn.Linear(bottleneck_dim, dim, bias=False)
+        nn.init.zeros_(self.up.weight)
+
+    def forward(self, embeddings: torch.Tensor) -> Dict[int, torch.Tensor]:
+        base = F.normalize(embeddings.float(), dim=-1)
+        adapted = F.normalize(base + self.up(F.gelu(self.down(base))), dim=-1)
+        return {dim: F.normalize(adapted[:, :dim], dim=-1) for dim in self.matryoshka_dims}
 
 
 @dataclass
@@ -33,9 +52,13 @@ class BanglaCLIPConfig:
     ot_dim: int = 256
     sinkhorn_iters: int = 5
     sinkhorn_eps: float = 0.05
-    # Optional Hugging Face pretrained backbone initialization (e.g., SigLIP + BanglaBERT)
+    # Optional independently pretrained image/text tower initialization.
     pretrained_vision_name_or_path: Optional[str] = None
     pretrained_text_name_or_path: Optional[str] = None
+    # Optional full, already-aligned multilingual CLIP backbone (for example Jina CLIP v2).
+    pretrained_clip_name_or_path: Optional[str] = None
+    pretrained_trust_remote_code: bool = False
+    pretrained_adapter_dim: int = 256
     freeze_vision_backbone: bool = False
     freeze_text_backbone: bool = False
     unfreeze_top_k_vision_layers: int = 0
@@ -59,10 +82,14 @@ class BanglaCLIPConfig:
 
     def __post_init__(self) -> None:
         """Fail early for shapes that cannot produce valid attention or alignment tensors."""
-        if self.image_size <= 0 or self.patch_size <= 0 or self.image_size % self.patch_size:
+        if self.image_size <= 0 or self.patch_size <= 0 or (
+            self.pretrained_clip_name_or_path is None and self.image_size % self.patch_size
+        ):
             raise ValueError("image_size must be positive and divisible by patch_size.")
         if self.vision_dim <= 0 or self.text_dim <= 0:
             raise ValueError("vision_dim and text_dim must be positive.")
+        if self.pretrained_adapter_dim <= 0:
+            raise ValueError("pretrained_adapter_dim must be positive.")
         if self.vision_heads <= 0 or self.text_heads <= 0:
             raise ValueError("vision_heads and text_heads must be positive.")
         if self.vision_dim % self.vision_heads or self.text_dim % self.text_heads:
@@ -93,6 +120,51 @@ class BanglaCLIP(nn.Module):
         super().__init__()
         self.config = config
         max_out = max(config.matryoshka_dims)
+
+        self.pretrained_clip: Optional[nn.Module] = None
+        if config.pretrained_clip_name_or_path:
+            from transformers import AutoConfig, AutoModel
+
+            remote_code = config.pretrained_trust_remote_code
+            hf_config = AutoConfig.from_pretrained(
+                config.pretrained_clip_name_or_path,
+                trust_remote_code=remote_code,
+            )
+            # Use built-in PyTorch attention kernels. Optional FlashAttention/xFormers
+            # packages are not required for the RTX 5070 training path.
+            if hasattr(hf_config, "use_text_flash_attn"):
+                hf_config.use_text_flash_attn = False
+            if hasattr(hf_config, "use_vision_xformers"):
+                hf_config.use_vision_xformers = False
+            backbone = AutoModel.from_pretrained(
+                config.pretrained_clip_name_or_path,
+                config=hf_config,
+                trust_remote_code=remote_code,
+                torch_dtype=torch.bfloat16,
+            )
+            backbone_dim = int(getattr(backbone.config, "projection_dim", max_out))
+            if max_out > backbone_dim:
+                raise ValueError(
+                    f"Largest Matryoshka dim ({max_out}) exceeds pretrained CLIP output size ({backbone_dim})."
+                )
+            self.foundation_embedding_dim = backbone_dim
+            self.pretrained_clip = backbone
+            for parameter in backbone.parameters():
+                parameter.requires_grad = False
+            self.vision_tower = None
+            self.text_tower = None
+            self.vision_adapter = ResidualEmbeddingAdapter(
+                backbone_dim, config.pretrained_adapter_dim, config.matryoshka_dims
+            )
+            self.text_adapter = ResidualEmbeddingAdapter(
+                backbone_dim, config.pretrained_adapter_dim, config.matryoshka_dims
+            )
+            self.ot_bridge = None
+            base_scale = getattr(backbone, "logit_scale", torch.tensor(2.6592))
+            self.logit_scale = nn.Parameter(base_scale.detach().float().clone())
+            self.logit_bias = nn.Parameter(torch.tensor(0.0))
+            self.pretrained_clip.eval()
+            return
 
         self.vision_tower = BanglaVisionTower(
             image_size=config.image_size,
@@ -171,7 +243,20 @@ class BanglaCLIP(nn.Module):
         self.logit_scale = nn.Parameter(torch.tensor(2.3026))
         self.logit_bias = nn.Parameter(torch.tensor(-10.0))
 
+    def train(self, mode: bool = True) -> "BanglaCLIP":
+        super().train(mode)
+        if self.pretrained_clip is not None:
+            self.pretrained_clip.eval()
+        return self
+
     def encode_image(self, pixel_values: torch.Tensor) -> Dict[str, object]:
+        if self.pretrained_clip is not None:
+            with torch.no_grad():
+                backbone_dtype = next(self.pretrained_clip.parameters()).dtype
+                features = self.pretrained_clip.get_image_features(
+                    pixel_values=pixel_values.to(dtype=backbone_dtype)
+                )
+            return {"embeddings": self.vision_adapter(features), "dense_patches": None}
         global_v, dense_patches = self.vision_tower(pixel_values)
         embeddings = self.vision_adapter(global_v)
         return {"embeddings": embeddings, "dense_patches": dense_patches}
@@ -183,6 +268,10 @@ class BanglaCLIP(nn.Module):
         char_ids: torch.Tensor,
         morph_ids: torch.Tensor,
     ) -> Dict[str, object]:
+        if self.pretrained_clip is not None:
+            with torch.no_grad():
+                features = self.pretrained_clip.get_text_features(input_ids=input_ids)
+            return {"embeddings": self.text_adapter(features), "token_states": None}
         global_t, token_states = self.text_tower(input_ids, attention_mask, char_ids, morph_ids)
         embeddings = self.text_adapter(global_t)
         return {"embeddings": embeddings, "token_states": token_states}
@@ -208,7 +297,7 @@ class BanglaCLIP(nn.Module):
             "logit_bias": self.logit_bias,
         }
 
-        if compute_ot:
+        if compute_ot and self.ot_bridge is not None:
             plan, cost, adaptive_weights = self.ot_bridge(
                 vis_out["dense_patches"],  # type: ignore[arg-type]
                 txt_out["token_states"],   # type: ignore[arg-type]

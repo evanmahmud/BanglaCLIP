@@ -6,14 +6,18 @@ import contextlib
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 import torch
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR
 from torch.utils.data import DataLoader
 
-from banglaclip.losses.objectives import BanglaCLIPCompositeLoss, TextPairAlignmentLoss
+from banglaclip.losses.objectives import (
+    BanglaCLIPCompositeLoss,
+    SymmetricMultiPositiveCLIPLoss,
+    TextPairAlignmentLoss,
+)
 from banglaclip.models.banglaclip import BanglaCLIP
 from banglaclip.tokenization.bangla_morph import BanglaMorphTokenizer, generate_morph_hard_negative
 from banglaclip.utilities.device import get_amp_config, get_best_device
@@ -63,6 +67,8 @@ class BanglaCLIPTrainer:
             lambda_ot=train_cfg.lambda_ot,
             lambda_hn=train_cfg.lambda_hn,
         ).to(self.device)
+        self.foundation_clip_objective = model.config.pretrained_clip_name_or_path is not None
+        self.clip_loss_fn = SymmetricMultiPositiveCLIPLoss(model.config.matryoshka_dims).to(self.device)
         self.text_pair_loss_fn = TextPairAlignmentLoss(train_cfg.text_pair_temperature).to(self.device)
 
         # Differential learning rate: lower LR for pretrained HF backbones, full LR for new adapters
@@ -116,13 +122,18 @@ class BanglaCLIPTrainer:
         if text_pair_loader is not None and len(text_pair_loader) == 0:
             raise ValueError("text_pair_loader must contain at least one batch")
         text_pair_iter = iter(text_pair_loader) if text_pair_loader is not None else None
-        for step_idx, (images, captions) in enumerate(loader, start=1):
+        for step_idx, batch_data in enumerate(loader, start=1):
+            images, captions = batch_data[:2]
+            pair_ids: Optional[Sequence[str]] = batch_data[2] if len(batch_data) > 2 else None
             images = images.to(self.device, non_blocking=non_blocking)
             batch = self.tokenizer.encode_batch(list(captions), device=self.device)
 
-            hn_pairs = [generate_morph_hard_negative(c) for c in captions]
-            hn_batch = self.tokenizer.encode_batch([p[0] for p in hn_pairs], device=self.device)
-            hn_mask = torch.tensor([p[1] for p in hn_pairs], device=self.device)
+            hn_batch = None
+            hn_mask = None
+            if not self.foundation_clip_objective:
+                hn_pairs = [generate_morph_hard_negative(c) for c in captions]
+                hn_batch = self.tokenizer.encode_batch([p[0] for p in hn_pairs], device=self.device)
+                hn_mask = torch.tensor([p[1] for p in hn_pairs], device=self.device)
             text_pair_batch = None
             current_pair_count = 0
             if text_pair_iter is not None and text_pair_loader is not None:
@@ -142,13 +153,28 @@ class BanglaCLIPTrainer:
                     morph_ids=batch.morph_ids,
                     compute_ot=compute_ot,
                 )
-                hn_out = self.model.encode_text(
-                    input_ids=hn_batch.input_ids,
-                    attention_mask=hn_batch.attention_mask,
-                    char_ids=hn_batch.char_ids,
-                    morph_ids=hn_batch.morph_ids,
-                )
-                losses = self.loss_fn(out, hn_text_embeds=hn_out["embeddings"], hn_valid_mask=hn_mask)
+                if self.foundation_clip_objective:
+                    loss_clip = self.clip_loss_fn(
+                        out["image_embeds"],  # type: ignore[arg-type]
+                        out["text_embeds"],  # type: ignore[arg-type]
+                        out["logit_scale"],  # type: ignore[arg-type]
+                        pair_ids=pair_ids,
+                    )
+                    losses = {"loss_clip": loss_clip.detach(), "loss_total": loss_clip}
+                else:
+                    assert hn_batch is not None and hn_mask is not None
+                    hn_out = self.model.encode_text(
+                        input_ids=hn_batch.input_ids,
+                        attention_mask=hn_batch.attention_mask,
+                        char_ids=hn_batch.char_ids,
+                        morph_ids=hn_batch.morph_ids,
+                    )
+                    losses = self.loss_fn(
+                        out,
+                        hn_text_embeds=hn_out["embeddings"],
+                        hn_valid_mask=hn_mask,
+                        pair_ids=pair_ids,
+                    )
                 loss = losses["loss_total"]
                 if text_pair_batch is not None and self.cfg.lambda_text_pair > 0.0:
                     romanized_texts, bengali_texts = text_pair_batch
@@ -181,7 +207,8 @@ class BanglaCLIPTrainer:
                 zt_ok = bool(torch.isfinite(out["text_embeds"][max_d]).all().item())   # type: ignore[index]
                 print(
                     f"[NaN Guard] epoch={epoch} step={step_idx} zi_ok={zi_ok} zt_ok={zt_ok} "
-                    f"siglip={losses['loss_siglip'].item()} ot={losses.get('loss_ot', torch.tensor(0.0)).item()} "
+                    f"contrastive={losses.get('loss_siglip', losses.get('loss_clip', torch.tensor(0.0))).item()} "
+                    f"ot={losses.get('loss_ot', torch.tensor(0.0)).item()} "
                     f"hn={losses.get('loss_hn', torch.tensor(0.0)).item()}"
                 )
                 continue
@@ -232,7 +259,12 @@ class BanglaCLIPTrainer:
     def save(self, name: str, epoch: int, trainable_only: bool = True) -> Path:
         ckpt_path = Path(self.cfg.checkpoint_dir) / f"{name}_epoch{epoch}.pt"
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
-        if trainable_only:
+        # A frozen foundation CLIP is reproducibly identified by config. Save only the
+        # trainable BanglaCLIP adapters so per-epoch checkpoints stay small.
+        foundation_backbone = getattr(self.model.config, "pretrained_clip_name_or_path", None)
+        compact_foundation_checkpoint = bool(foundation_backbone)
+        save_trainable_only = trainable_only or compact_foundation_checkpoint
+        if save_trainable_only:
             trainable_names = {n for n, p in self.model.named_parameters() if p.requires_grad}
             all_param_names = {n for n, _ in self.model.named_parameters()}
             state_dict = {
@@ -246,7 +278,8 @@ class BanglaCLIPTrainer:
         torch.save(
             {
                 "epoch": epoch,
-                "trainable_only": trainable_only,
+                "trainable_only": save_trainable_only,
+                "foundation_backbone": foundation_backbone,
                 "model_state_dict": state_dict,
                 "config": self.model.config.__dict__,
             },

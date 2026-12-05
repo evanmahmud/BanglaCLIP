@@ -91,6 +91,7 @@ def evaluate_manifest_test(
     split: str = "test",
     batch_size: int = 32,
     num_workers: int = 0,
+    caption_prefix: str = "",
 ) -> dict[str, object]:
     records = load_manifest_split(manifest_path, split)
     if not records:
@@ -103,7 +104,10 @@ def evaluate_manifest_test(
     dataset = BanglaImageTextDataset(
         records,
         image_size=model.config.image_size,
-        pretrained_vision_name_or_path=model.config.pretrained_vision_name_or_path,
+        pretrained_vision_name_or_path=(
+            model.config.pretrained_vision_name_or_path or model.config.pretrained_clip_name_or_path
+        ),
+        trust_remote_code=model.config.pretrained_trust_remote_code,
     )
     loader = DataLoader(
         dataset,
@@ -140,7 +144,10 @@ def evaluate_manifest_test(
         del image_output, image_embeddings
 
         started = time.perf_counter()
-        text_inputs = model.processor(text=list(captions), return_tensors="pt")
+        text_inputs = model.processor(
+            text=[f"{caption_prefix}{caption}" for caption in captions],
+            return_tensors="pt",
+        )
         text_preprocessing_ms += (time.perf_counter() - started) * 1000.0
         text_inputs = {
             key: text_inputs[key].to(device, non_blocking=device.type == "cuda")
@@ -178,6 +185,7 @@ def evaluate_manifest_test(
         "num_unique_images": len(set(image_ids)),
         "batch_size": batch_size,
         "num_workers": num_workers,
+        "caption_prefix": caption_prefix,
         "matryoshka_retrieval": retrieval,
         "timing": {
             "image_encoder_ms": round(image_encode_ms, 2),
@@ -209,6 +217,12 @@ def main() -> None:
     parser.add_argument("--split", type=str, default="test")
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--num-workers", type=int, default=0)
+    parser.add_argument(
+        "--caption-prefix",
+        type=str,
+        default="",
+        help="Optional fixed prefix for every caption; report prefixed and raw runs separately.",
+    )
     parser.add_argument("--device", choices=("auto", "cpu", "cuda", "mps"), default="auto")
     parser.add_argument("--output", type=Path, default=Path("results/bench_report.json"))
     args = parser.parse_args()
@@ -233,6 +247,7 @@ def main() -> None:
         split=args.split,
         batch_size=args.batch_size,
         num_workers=args.num_workers,
+        caption_prefix=args.caption_prefix,
     )
     report["model"] = {
         "directory": str(args.model_dir.resolve()),

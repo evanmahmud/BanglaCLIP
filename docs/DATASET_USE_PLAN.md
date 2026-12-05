@@ -1,6 +1,6 @@
 # Selected Dataset Use Plan
 
-The completed 50-epoch run used the ten-record synthetic fixture in `data/manifest.jsonl`. It did not use external datasets. The current real-data pilot is a joint multi-task experiment: BanglaLekha image-caption batches and BanglaTLit text-pair batches contribute to the same optimizer updates; XM3600 remains the held-out image-text benchmark. The BanglaLekha download currently available here is partial, so pilot scores are not full-dataset benchmark results.
+The completed 50-epoch Nano pilot used reproducible caps of 512 BanglaLekha train records and 128 validation records, plus 512 BanglaTLit train pairs and 128 validation pairs. The full 3,600-record Bengali XM3600 split was used only for final retrieval evaluation. This pilot started from random initialization and is not a full-data or competitive benchmark; the available BanglaLekha image archive is partial. The new multilingual pretrained configuration has not yet been trained or benchmarked.
 
 ## 1. BanglaLekhaImageCaptions v2 — training and development
 

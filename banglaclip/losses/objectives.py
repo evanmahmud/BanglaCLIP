@@ -31,6 +31,7 @@ class MatryoshkaSigLIPLoss(nn.Module):
         text_embeds: Dict[int, torch.Tensor],
         logit_scale: torch.Tensor,
         logit_bias: torch.Tensor,
+        positive_mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         total = torch.tensor(0.0, device=logit_scale.device, dtype=logit_scale.dtype)
         max_d = max(self.dims)
@@ -39,16 +40,69 @@ class MatryoshkaSigLIPLoss(nn.Module):
             txt_sim = zt_ref @ zt_ref.t()
             bsz = zt_ref.shape[0]
             eye = torch.eye(bsz, device=zt_ref.device, dtype=torch.bool)
-            fn_mask = (txt_sim >= self.fn_threshold) & (~eye)
+            if positive_mask is None:
+                positive_mask = eye
+            else:
+                if positive_mask.shape != (bsz, bsz):
+                    raise ValueError("positive_mask must have shape (batch, batch)")
+                positive_mask = positive_mask.to(device=zt_ref.device, dtype=torch.bool) | eye
+            fn_mask = (txt_sim >= self.fn_threshold) & (~eye) & (~positive_mask)
             pair_weights = torch.where(fn_mask, self.fn_downweight, 1.0)
 
         for d, w in zip(self.dims, self.weights):
             zi = image_embeds[d]
             zt = text_embeds[d]
             logits = logit_scale * torch.matmul(zi, zt.t()) + logit_bias
-            labels = 2.0 * torch.eye(zi.shape[0], device=logits.device, dtype=logits.dtype) - 1.0
+            labels = torch.where(
+                positive_mask,
+                torch.ones((), device=logits.device, dtype=logits.dtype),
+                -torch.ones((), device=logits.device, dtype=logits.dtype),
+            )
             loss_d = (-F.logsigmoid(labels * logits) * pair_weights).mean()
             total = total + w * loss_d
+        return total
+
+
+class SymmetricMultiPositiveCLIPLoss(nn.Module):
+    """CLIP's symmetric softmax contrastive loss with grouped image positives."""
+
+    def __init__(self, dims: Sequence[int]) -> None:
+        super().__init__()
+        self.dims = tuple(sorted(dims))
+        if not self.dims:
+            raise ValueError("At least one embedding dimension is required.")
+
+    def forward(
+        self,
+        image_embeds: Dict[int, torch.Tensor],
+        text_embeds: Dict[int, torch.Tensor],
+        logit_scale: torch.Tensor,
+        pair_ids: Optional[Sequence[str]] = None,
+    ) -> torch.Tensor:
+        batch_size = image_embeds[self.dims[-1]].shape[0]
+        if pair_ids is None:
+            positive_mask = torch.eye(batch_size, device=logit_scale.device, dtype=torch.bool)
+        else:
+            if len(pair_ids) != batch_size:
+                raise ValueError("pair_ids length must match the image/text batch size")
+            positive_mask = torch.tensor(
+                [[left == right for right in pair_ids] for left in pair_ids],
+                device=logit_scale.device,
+                dtype=torch.bool,
+            )
+        if not positive_mask.any(dim=1).all() or not positive_mask.any(dim=0).all():
+            raise ValueError("Every image and text must have at least one positive pair.")
+
+        total = torch.zeros((), device=logit_scale.device, dtype=torch.float32)
+        # BanglaCLIP.forward passes the already exponentiated, clamped temperature.
+        scale = logit_scale.float().clamp(max=100.0)
+        for dim in self.dims:
+            logits = scale * (image_embeds[dim].float() @ text_embeds[dim].float().t())
+            positive_logits_i = logits.masked_fill(~positive_mask, -torch.inf)
+            positive_logits_t = logits.t().masked_fill(~positive_mask.t(), -torch.inf)
+            loss_i = torch.logsumexp(logits, dim=1) - torch.logsumexp(positive_logits_i, dim=1)
+            loss_t = torch.logsumexp(logits.t(), dim=1) - torch.logsumexp(positive_logits_t, dim=1)
+            total = total + 0.5 * (loss_i.mean() + loss_t.mean()) / len(self.dims)
         return total
 
 
@@ -147,13 +201,25 @@ class BanglaCLIPCompositeLoss(nn.Module):
         outputs: Dict[str, object],
         hn_text_embeds: Optional[Dict[int, torch.Tensor]] = None,
         hn_valid_mask: Optional[torch.Tensor] = None,
+        pair_ids: Optional[Sequence[str]] = None,
     ) -> Dict[str, torch.Tensor]:
         img_emb = outputs["image_embeds"]  # type: ignore[assignment]
         txt_emb = outputs["text_embeds"]   # type: ignore[assignment]
         scale = outputs["logit_scale"]     # type: ignore[assignment]
         bias = outputs["logit_bias"]       # type: ignore[assignment]
 
-        l_siglip = self.siglip(img_emb, txt_emb, scale, bias)  # type: ignore[arg-type]
+        positive_mask = None
+        if pair_ids is not None:
+            if len(pair_ids) != img_emb[max(img_emb.keys())].shape[0]:  # type: ignore[index,union-attr]
+                raise ValueError("pair_ids length must match the image/text batch size")
+            positive_mask = torch.tensor(
+                [[left == right for right in pair_ids] for left in pair_ids],
+                device=scale.device,  # type: ignore[union-attr]
+                dtype=torch.bool,
+            )
+        l_siglip = self.siglip(  # type: ignore[arg-type]
+            img_emb, txt_emb, scale, bias, positive_mask=positive_mask
+        )
         total = l_siglip
         metrics = {"loss_siglip": l_siglip.detach()}
 

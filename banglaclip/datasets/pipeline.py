@@ -307,19 +307,26 @@ class BanglaImageTextDataset(Dataset):
         records: Sequence[DatasetRecord],
         image_size: int = 224,
         pretrained_vision_name_or_path: Optional[str] = None,
+        trust_remote_code: bool = False,
+        return_image_ids: bool = False,
     ) -> None:
         self.records = list(records)
         self.image_size = image_size
+        self.return_image_ids = return_image_ids
+        self.image_ids = image_identity_ids(self.records) if return_image_ids else []
         self.image_processor = None
         if pretrained_vision_name_or_path:
             from transformers import AutoImageProcessor
 
-            self.image_processor = AutoImageProcessor.from_pretrained(pretrained_vision_name_or_path)
+            self.image_processor = AutoImageProcessor.from_pretrained(
+                pretrained_vision_name_or_path,
+                trust_remote_code=trust_remote_code,
+            )
 
     def __len__(self) -> int:
         return len(self.records)
 
-    def __getitem__(self, idx: int) -> Tuple[torch.Tensor, str]:
+    def __getitem__(self, idx: int) -> Tuple[torch.Tensor, str] | Tuple[torch.Tensor, str, str]:
         rec = self.records[idx]
         with Image.open(rec.image_path) as img:
             rgb = img.convert("RGB")
@@ -334,4 +341,6 @@ class BanglaImageTextDataset(Dataset):
                 mean = torch.tensor([0.48145466, 0.4578275, 0.40821073]).view(3, 1, 1)
                 std = torch.tensor([0.26862954, 0.26130258, 0.27577711]).view(3, 1, 1)
                 tensor = (tensor - mean) / std
+        if self.return_image_ids:
+            return tensor, rec.caption, self.image_ids[idx]
         return tensor, rec.caption

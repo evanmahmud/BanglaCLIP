@@ -136,6 +136,7 @@ class BanglaMorphTokenizer:
         max_chars: int = 12,
         pretrained_name_or_path: Optional[str] = None,
         hf_tokenizer: Optional[Any] = None,
+        trust_remote_code: bool = False,
     ) -> None:
         if vocab_size < 4:
             raise ValueError("vocab_size must leave IDs for padding, special tokens, and lexical tokens.")
@@ -154,7 +155,10 @@ class BanglaMorphTokenizer:
         if pretrained_name_or_path and self.hf_tokenizer is None:
             from transformers import AutoTokenizer
 
-            self.hf_tokenizer = AutoTokenizer.from_pretrained(pretrained_name_or_path)
+            self.hf_tokenizer = AutoTokenizer.from_pretrained(
+                pretrained_name_or_path,
+                trust_remote_code=trust_remote_code,
+            )
             self.vocab_size = len(self.hf_tokenizer)
 
     @property

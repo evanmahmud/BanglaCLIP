@@ -15,8 +15,8 @@ The local assets include a ten-row synthetic manifest, an XM3600 Bengali evaluat
 3. The text tower’s suffix IDs use a small list of string-ending rules; this is not a morphological parser or root/inflection factorization.
 4. The visual path fuses local convolution features with ViT tokens and mixes two depths at one patch resolution. This is not a multi-resolution pyramid, nor is its scene-text performance established.
 5. Optimal transport is optional during the model forward pass and is off by default for retrieval. Training opts into it.
-6. The pretrained SigLIP/BanglaBERT configs require matching processors and tokenizer revisions. Training entry points now pass the configured text tokenizer path.
-7. `logs/stage1_metrics.csv` has five epochs with 100% retrieval on a one-example validation split from a ten-example synthetic fixture. This is a pipeline record, not evidence of generalization.
+6. The earlier SigLIP/BanglaBERT configuration files have been removed. The new optional multilingual CLIP path uses a single aligned foundation checkpoint with its matching processor and tokenizer; training records the model ID and uses adapter-only checkpoints.
+7. A recent 50-epoch random-initialized pilot used capped BanglaLekha and BanglaTLit subsets and the held-out Bengali XM3600 set. Its retrieval result was poor, so it does not support a quality or superiority claim. The pretrained adapter path has not yet been run.
 
 ## Cleanup
 

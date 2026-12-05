@@ -1,5 +1,14 @@
 # Change History
 
+## 2026-12-05 — Add multilingual pretrained CLIP foundation path
+
+- Added optional Jina CLIP v2 initialization with frozen 512-pixel multilingual image/text towers and zero-initialized BanglaCLIP residual adapters; Matryoshka output sizes follow the foundation model's trained dimensions.
+- Added image identity-aware positive pairs to the contrastive loss so multiple captions for the same image are not treated as negatives.
+- Matched the pretrained path to a symmetric, multi-positive CLIP softmax objective initialized with the foundation model's temperature; kept the Matryoshka SigLIP objective for scratch models and added per-epoch loss columns.
+- Kept per-epoch saving while storing adapter-only checkpoints that reference the frozen foundation by model ID, avoiding repeated multi-gigabyte copies.
+- Removed the unused SigLIP/BanglaBERT model configurations and changed the full-pipeline default to the multilingual CLIP configuration. No BanglaBERT text encoder is used in this path.
+- Documented upstream custom-code loading and the foundation model's non-commercial license. This configuration has not yet been run or benchmarked; no performance claim is made.
+
 ## 2026-12-04 — Add joint three-source BanglaCLIP experiment
 
 - Added joint BanglaLekha image-text and BanglaTLit paired-text training objectives, with XM3600 kept for final held-out retrieval evaluation.

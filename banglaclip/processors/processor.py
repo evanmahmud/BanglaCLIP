@@ -25,19 +25,25 @@ class BanglaCLIPProcessor:
         max_text_len: int = 96,
         pretrained_text_name_or_path: Optional[str] = None,
         pretrained_vision_name_or_path: Optional[str] = None,
+        trust_remote_code: bool = False,
     ) -> None:
         self.image_size = image_size
         self.pretrained_text_name_or_path = pretrained_text_name_or_path
         self.pretrained_vision_name_or_path = pretrained_vision_name_or_path
+        self.trust_remote_code = trust_remote_code
         self.image_processor = None
         if pretrained_vision_name_or_path:
             from transformers import AutoImageProcessor
 
-            self.image_processor = AutoImageProcessor.from_pretrained(pretrained_vision_name_or_path)
+            self.image_processor = AutoImageProcessor.from_pretrained(
+                pretrained_vision_name_or_path,
+                trust_remote_code=trust_remote_code,
+            )
         self.tokenizer = BanglaMorphTokenizer(
             vocab_size=vocab_size,
             max_len=max_text_len,
             pretrained_name_or_path=pretrained_text_name_or_path,
+            trust_remote_code=trust_remote_code,
         )
         self._mean = torch.tensor(CLIP_MEAN, dtype=torch.float32).view(3, 1, 1)
         self._std = torch.tensor(CLIP_STD, dtype=torch.float32).view(3, 1, 1)
@@ -87,6 +93,7 @@ class BanglaCLIPProcessor:
             "max_text_len": self.tokenizer.max_len,
             "pretrained_text_name_or_path": self.pretrained_text_name_or_path,
             "pretrained_vision_name_or_path": self.pretrained_vision_name_or_path,
+            "trust_remote_code": self.trust_remote_code,
         }
         if self.tokenizer.hf_tokenizer is not None:
             tokenizer_dir = path / "tokenizer"

@@ -16,7 +16,7 @@ Research code for learning a shared embedding space for Bangla captions and imag
 </div>
 
 > [!IMPORTANT]
-> **Research prototype.** The model and training pipeline are implemented, but the proposed architecture has not been shown to outperform a strong CLIP-style baseline. The included ten-example dataset is synthetic and is only for pipeline checks. No released or validated checkpoint is provided.
+> **Research prototype.** The repository includes a pretrained multilingual CLIP fine-tuning path and custom scratch towers. Neither BanglaCLIP path has yet been shown to beat a strong baseline on a full, held-out Bangla benchmark. The included ten-example dataset is synthetic and is only for pipeline checks. No released or validated BanglaCLIP checkpoint is provided.
 
 ## What it does
 
@@ -43,7 +43,7 @@ flowchart LR
 - **Text:** Unicode normalization, token embeddings, character-CNN and heuristic suffix features, routed Transformer blocks, phrase convolutions, learned memory slots, and attentive pooling.
 - **Shared space:** nonlinear projection heads expose nested embedding sizes for compact retrieval.
 - **Training objective:** pairwise sigmoid contrastive loss, with optional Sinkhorn token–patch alignment, embedding-uniformity regularization, and rule-generated hard negatives.
-- **Backbone options:** scratch-built towers or configured Hugging Face backbones with trainable adapters. Configurations define model shapes; they are not trained checkpoints.
+- **Backbone options:** scratch-built towers, independent pretrained towers, or a fully aligned multilingual CLIP foundation model with compact residual adapters. Configurations define model shapes; they are not trained checkpoints.
 
 These are hypotheses to test. The hashed offline tokenizer is intended for smoke checks only, and the suffix rules are not a validated Bangla morphological analyzer. See the [architecture notes](docs/ARCHITECTURE.md) for the implementation details and open research questions.
 
@@ -91,6 +91,25 @@ The example is a small pilot command, not a recommended research schedule. The c
 
 The joint Bangla and Romanized-Bangla protocol trains with BanglaLekha image-caption batches and BanglaTLit text-pair batches in one run. XM3600 stays held out for final image-text retrieval evaluation. See the [three-dataset preparation and run guide](docs/DATASET_USE_PLAN.md) for manifest instructions and a full example.
 
+### Recommended pretrained starting point
+
+For a strong multilingual baseline on the RTX 5070, use the Jina CLIP v2 configuration. It starts from an already aligned multilingual image/text model with 512-pixel images and nested 64–1024 dimensional embeddings. BanglaCLIP freezes that large foundation and trains small zero-initialized residual adapters, which keeps GPU memory and per-epoch checkpoint files much smaller than full fine-tuning. The adapter run can use BanglaLekha and BanglaTLit together; XM3600 remains a held-out evaluation set.
+
+Install the extra runtime libraries and run the manifest-based trainer:
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip install -e ".[jina-clip]"
+
+& .\.venv\Scripts\python.exe scripts\train_stage1.py `
+  --config configs\model\pretrained_jina_clip_v2.yaml `
+  --manifest data\manifests\banglalekha_v2_train_val.jsonl `
+  --text-pairs-manifest data\auxiliary\banglatlit\pairs.jsonl `
+  --epochs 10 --batch-size 4 --grad-accum 4 --lr 0.0003 `
+  --seed 17 --device cuda --disable-ot --save-every-epoch
+```
+
+Replace the example manifest paths with the manifests produced by the dataset preparation guide. The model weights are downloaded from Hugging Face on first use. This model repository uses custom Transformers code, so the configuration explicitly enables `trust_remote_code`; inspect the upstream publisher and model card before running it. The upstream weights are licensed CC BY-NC 4.0, which does not permit commercial use under that license. The BanglaCLIP source code remains Apache-2.0; review data and upstream model terms separately. The pretrained path has not yet been benchmarked on the local XM3600 split, and no score guarantee is implied.
+
 The stage-one runner records configuration and manifest hashes, per-epoch timing, throughput, device details, peak CUDA allocated/reserved memory, and sampled GPU utilization, VRAM use, and power when available. Missing hardware telemetry is reported as unavailable. See [data and training constraints](docs/TRAINING.md) before using real data.
 
 Export a reviewed checkpoint, then evaluate the exported model on a held-out manifest split:
@@ -109,6 +128,8 @@ Export a reviewed checkpoint, then evaluate the exported model on a held-out man
 
 The benchmark reports image-to-text and text-to-image Recall@1/5/10 for each configured embedding size, data/model fingerprints, encoder timing, throughput, and GPU resource telemetry. A meaningful comparison still needs an adequate held-out set, matched baselines, repeated seeds, and uncertainty estimates.
 
+OpenAI CLIP's evaluation included zero-shot classification, frozen-feature linear probes, few-shot transfer, image-text retrieval, and robustness across varied vision tasks. BanglaCLIP currently provides its XM3600 retrieval benchmark and a Bangla prompt-ensemble zero-shot classification command; the broader evaluation protocol and limits are described in [OpenAI CLIP evaluation methods](docs/EXPERIMENTS_AND_RELEASE.md#openai-clip-evaluation-methods-for-banglaclip).
+
 ## Research benchmark plan
 
 The first study should compare a conventional CLIP-style dual encoder against the upgraded model using the same data split, preprocessing, training budget, and evaluation code. Then use controlled ablations to measure each proposed component. Report both retrieval directions, multiple independent seeds, confidence intervals, parameter count, throughput, wall-clock time, GPU model and CUDA version, GPU utilization, and peak memory. Add compositional, dialect, cultural, and OCR-focused subsets only when their construction and rights are documented.
@@ -122,6 +143,7 @@ The BanglaCLIP retrieval benchmark is distinct from text-only Bangla language-un
 - `banglaclip/training/` — losses, optimization, and checkpoint writing.
 - `banglaclip/evaluation/` — retrieval and task-specific evaluation helpers.
 - `scripts/` — stage-one training, export, evaluation, data preparation, and exploratory VLM stages.
+- `scripts/evaluate_zero_shot.py` — prompt-ensemble Bangla zero-shot classification with accuracy, macro-F1, and run telemetry.
 - `configs/model/` — Nano through XL architecture profiles.
 - `docs/` — architecture, data, experiments, model card, and setup guidance.
 - `research/` — literature review, feasibility notes, and architecture hypotheses.

@@ -25,9 +25,20 @@ def main() -> None:
     core = sdk_model.core
 
     total_trainable, total_all = count_trainable_parameters(core)
-    vis_train, vis_all = count_trainable_parameters(core.vision_tower)
-    txt_train, txt_all = count_trainable_parameters(core.text_tower)
-    ot_train, ot_all = count_trainable_parameters(core.ot_bridge)
+    if core.pretrained_clip is not None:
+        vis_train, vis_all = 0, 0
+        txt_train, txt_all = 0, 0
+        ot_train, ot_all = 0, 0
+        foundation_train, foundation_all = count_trainable_parameters(core.pretrained_clip)
+        adapter_train, adapter_all = count_trainable_parameters(core.vision_adapter)
+        text_adapter_train, text_adapter_all = count_trainable_parameters(core.text_adapter)
+    else:
+        vis_train, vis_all = count_trainable_parameters(core.vision_tower)
+        txt_train, txt_all = count_trainable_parameters(core.text_tower)
+        ot_train, ot_all = count_trainable_parameters(core.ot_bridge)
+        foundation_train, foundation_all = 0, 0
+        adapter_train, adapter_all = 0, 0
+        text_adapter_train, text_adapter_all = 0, 0
 
     summary = {
         "model_name": cfg.model_name,
@@ -36,6 +47,9 @@ def main() -> None:
         "vision_tower": {"trainable": vis_train, "total": vis_all},
         "text_tower": {"trainable": txt_train, "total": txt_all},
         "ot_bridge": {"trainable": ot_train, "total": ot_all},
+        "pretrained_clip_backbone": {"trainable": foundation_train, "total": foundation_all},
+        "vision_adapter": {"trainable": adapter_train, "total": adapter_all},
+        "text_adapter": {"trainable": text_adapter_train, "total": text_adapter_all},
         "matryoshka_dims": cfg.matryoshka_dims,
         "use_convnext_stem": cfg.use_convnext_stem,
         "use_morph_adapter": cfg.use_morph_adapter,

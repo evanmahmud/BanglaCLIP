@@ -13,6 +13,7 @@ from PIL import Image
 
 from banglaclip.models.banglaclip import BanglaCLIPConfig, BanglaCLIP
 from banglaclip.processors.processor import BanglaCLIPProcessor
+from banglaclip.evaluation.zeroshot import BANGLA_PROMPT_TEMPLATES
 
 
 class BanglaCLIPModel(nn.Module):
@@ -27,7 +28,10 @@ class BanglaCLIPModel(nn.Module):
             vocab_size=config.text_vocab_size,
             max_text_len=config.max_text_len,
             pretrained_text_name_or_path=config.pretrained_text_name_or_path,
-            pretrained_vision_name_or_path=config.pretrained_vision_name_or_path,
+            pretrained_vision_name_or_path=(
+                config.pretrained_vision_name_or_path or config.pretrained_clip_name_or_path
+            ),
+            trust_remote_code=config.pretrained_trust_remote_code,
         )
         self.default_dim = max(config.matryoshka_dims)
 
@@ -136,12 +140,19 @@ class BanglaCLIPModel(nn.Module):
         self,
         image: Image.Image,
         candidate_labels: Sequence[str],
-        template: str = "এটি {} এর একটি ছবি",
+        template: str | Sequence[str] = BANGLA_PROMPT_TEMPLATES,
         dim: Optional[int] = None,
     ) -> List[Tuple[str, float]]:
-        prompts = [template.format(lbl) for lbl in candidate_labels]
+        if not candidate_labels:
+            raise ValueError("candidate_labels must contain at least one label")
+        templates = [template] if isinstance(template, str) else list(template)
+        if not templates:
+            raise ValueError("template must contain at least one prompt template")
+        prompts = [prompt.format(label) for label in candidate_labels for prompt in templates]
         img_emb = self.get_image_embedding(image, dim=dim).unsqueeze(0)
         txt_emb = self.encode_texts(prompts, dim=dim)
+        txt_emb = txt_emb.reshape(len(candidate_labels), len(templates), -1).mean(dim=1)
+        txt_emb = F.normalize(txt_emb, dim=-1)
         logits = (self.core.logit_scale.exp().clamp(max=100.0) * (img_emb @ txt_emb.t())).squeeze(0)
         probs = F.softmax(logits, dim=-1).tolist()
         return sorted(zip(candidate_labels, probs), key=lambda x: x[1], reverse=True)

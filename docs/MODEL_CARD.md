@@ -15,7 +15,7 @@ tags:
 
 ## Status
 
-This repository contains model code and experimental artifacts. It does not currently contain a validated public checkpoint. The existing local checkpoint files have incomplete provenance, and the recorded five-epoch validation log reports 100% retrieval on a ten-example synthetic fixture; that is not evidence of generalization.
+This repository contains model code and experimental artifacts. It does not currently contain a validated public checkpoint. A local 50-epoch Nano pilot used capped BanglaLekha and BanglaTLit subsets and evaluated on the full Bengali XM3600 split; the best full-size retrieval results were approximately 0.11% image-to-text R@1 and 0.06% text-to-image R@1. That random-initialized, partial-data run is weak and is not evidence of a competitive model. The new multilingual pretrained adapter configuration has not yet been run.
 
 ## Intended use
 
@@ -23,7 +23,9 @@ Research on Bangla image–text retrieval, representation learning, and controll
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the implemented dual encoder, the deterministic offline tokenizer fallback, suffix heuristic, local visual path, nested projection heads, and optional training-time alignment loss. The proposed components have not been validated against a baseline.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the scratch dual encoder, deterministic offline tokenizer fallback, suffix heuristic, local visual path, nested projection heads, and optional training-time alignment loss. A separate pretrained path can initialize from an already aligned multilingual CLIP model and tune small residual adapters. The proposed BanglaCLIP components have not been validated against a baseline.
+
+The optional `jinaai/jina-clip-v2` foundation weights are upstream assets; its model card lists a CC BY-NC 4.0 license. This repository does not redistribute those weights. That foundation is frozen during adapter fine-tuning and is referenced by its model ID in compact per-epoch checkpoints.
 
 ## Data
 
